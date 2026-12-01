@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import local.multiview.android.AppModel
-import local.multiview.core.LayoutId
 import local.multiview.core.ScreenRules
 
 /** 主畫面：只有格子；工具列和提示蓋在上面（R149、R151）。對照 iOS 版的 RootView.swift。 */
@@ -75,12 +74,12 @@ fun RootScreen(model: AppModel) {
         )
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            // 手機直向、畫面上只有一格（版型 `1` 或單格全螢幕）時打開小視窗：上面影片、下面小視窗（R162）。
+            // 手機直向、畫面上只有一格（版型 `1`、只有一格的自訂版型（R175）或單格全螢幕）時打開小視窗：上面影片、下面小視窗（R162）。
             // 格子區域縮成 16:9 放在上面，小視窗接在下面；同一個格子畫面，不會重新載入
             val portraitPhone = maxHeight > maxWidth && !ScreenRules.isLarge(maxWidth.value.toDouble(), maxHeight.value.toDouble())
             // 打開小視窗的話會上下排（R164：這時在影片上往上滑就打開小視窗）
             val stackAvailable = portraitPhone && model.pipCell == null &&
-                (model.solo != null || model.displayedLayout == LayoutId.ONE)
+                (model.solo != null || model.isSingleCell)
             val companionStacked = model.companionOpen && stackAvailable
             val videoHeight = maxWidth * 9f / 16f
             SideEffect { model.reportStackLayout(stackAvailable, companionStacked) }
@@ -271,6 +270,17 @@ fun RootScreen(model: AppModel) {
                 },
                 confirmButton = {},
                 dismissButton = { TextButton(onClick = { model.pendingReplaceUrl = null }) { Text("取消") } },
+            )
+        }
+
+        // 刪除自訂版型的確認（R175）
+        if (model.confirmDeleteLayout) {
+            val label = model.editingCustom?.label ?: ""
+            AlertDialog(
+                onDismissRequest = { model.cancelDeleteLayout() },
+                title = { Text("要刪除「$label」嗎？") },
+                confirmButton = { TextButton(onClick = { model.deleteLayout() }) { Text("刪除") } },
+                dismissButton = { TextButton(onClick = { model.cancelDeleteLayout() }) { Text("取消") } },
             )
         }
 

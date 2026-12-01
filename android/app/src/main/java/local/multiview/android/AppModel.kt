@@ -38,8 +38,15 @@ import local.multiview.core.CompanionRules
 import local.multiview.core.CompanionTab
 import local.multiview.core.ExternalLink
 import local.multiview.core.FileStore
+import local.multiview.core.CustomLayout
+import local.multiview.core.DisplayedLayout
+import local.multiview.core.FracRect
+import local.multiview.core.LayoutChoice
 import local.multiview.core.LayoutId
 import local.multiview.core.LayoutMath
+import local.multiview.core.LayoutTree
+import local.multiview.core.SplitDir
+import local.multiview.core.TreeDivider
 import local.multiview.core.ListError
 import local.multiview.core.ListGroup
 import local.multiview.core.ListKind
@@ -104,8 +111,12 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
 
     // 會保存的設定
 
-    /** 設定的版型。小螢幕時實際顯示的版型見 [displayedLayout]。 */
-    var layout by mutableStateOf(LayoutId.DEFAULT)
+    /** 設定的版型（固定或自訂，R175）。小螢幕時實際顯示的版型見 [displayedLayout]。 */
+    var layout by mutableStateOf<LayoutChoice>(LayoutChoice.DEFAULT)
+        private set
+
+    /** 自訂版型（R175），最多 5 個，手機和平板共用。 */
+    var customLayouts by mutableStateOf<List<CustomLayout>>(emptyList())
         private set
     var ratios by mutableStateOf<Map<LayoutId, Ratios>>(emptyMap())
         private set
@@ -237,6 +248,18 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
     var pipCell by mutableStateOf<Int?>(null)
         private set
 
+    /** 編輯自訂版型中（R175）。不保存。 */
+    var editingLayout by mutableStateOf(false)
+        private set
+
+    /** 「刪除這個版型」的確認視窗開著（R175）。 */
+    var confirmDeleteLayout by mutableStateOf(false)
+        private set
+
+    /** 格子區域的大小（dp），由畫面回報；切開格子時判斷會不會太小（R175）。 */
+    private var gridWidthDp by mutableStateOf(0.0)
+    private var gridHeightDp by mutableStateOf(0.0)
+
     /** `2` 版型是不是上下排列（小螢幕直向）；版型圖示跟著畫。 */
     var gridStacked by mutableStateOf(false)
         private set
@@ -304,6 +327,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         baseSettings = settings
         lists = FileStore.loadLists(listsFile)
         layout = settings.layout
+        customLayouts = settings.customLayouts
         ratios = settings.ratios
         masterBrightness = settings.brightness
         youtubeMethods = initialMethods(settings.youtubeMethods)
@@ -341,35 +365,202 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
 
     // 版型
 
-    /** 實際顯示的版型：小螢幕時 `2×2`、`3×3`、`1+3` 暫時用 `2` 顯示。 */
-    val displayedLayout: LayoutId get() = ScreenRules.displayedLayout(layout, isLarge)
+    /**
+     * 實際顯示的版型：小螢幕時 `2×2`、`3×3`、`1+3`、超過 4 格的自訂版型暫時用 `2` 顯示（R149、R175）。
+     */
+    val displayedLayout: DisplayedLayout get() = ScreenRules.displayedLayout(layout, customLayouts, isLarge)
+
+    /** 畫面上的格數（不含單格全螢幕）。 */
+    val visibleCount: Int get() = displayedLayout.cellCount
+
+    /** 畫面上只有一格（版型 `1` 或只有一格的自訂版型，R175）：小喇叭、上下排小視窗、換位的規則用。 */
+    val isSingleCell: Boolean get() = visibleCount == 1
 
     val availableLayouts: List<LayoutId> get() = ScreenRules.availableLayouts(isLarge)
 
+    /** 工具列列出的自訂版型：小螢幕不列出超過 4 格的（R175）。 */
+    val availableCustomLayouts: List<CustomLayout> get() = ScreenRules.availableCustomLayouts(customLayouts, isLarge)
+
     fun ratiosFor(layout: LayoutId): Ratios = ratios[layout] ?: Ratios.defaults(layout)
 
-    /** 畫面回報格子區域的大小（像素）、是不是大螢幕、`2` 版型是不是上下排列。 */
-    fun setGrid(width: Float, height: Float, large: Boolean, stacked: Boolean) {
+    /** 每一格在格子區域裡的位置（0–1），依格子編號。 */
+    fun cellRects(shown: DisplayedLayout = displayedLayout, stacked: Boolean = gridStacked): List<FracRect> = when (shown) {
+        is DisplayedLayout.Preset -> LayoutMath.cellRects(shown.layout, ratiosFor(shown.layout), stacked)
+        is DisplayedLayout.Custom -> LayoutTree.rects(shown.layout.tree)
+    }
+
+    /** 畫面回報格子區域的大小（像素與 dp）、是不是大螢幕、`2` 版型是不是上下排列。 */
+    fun setGrid(width: Float, height: Float, widthDp: Double, heightDp: Double, large: Boolean, stacked: Boolean) {
         gridWidth = width
         gridHeight = height
+        if (gridWidthDp != widthDp) gridWidthDp = widthDp
+        if (gridHeightDp != heightDp) gridHeightDp = heightDp
         if (gridStacked != stacked) gridStacked = stacked
         if (isLarge != large) {
             isLarge = large
             pauseHiddenSources()
+            // 變成小螢幕、編輯中的版型超過 4 格而暫時用 `2` 顯示：離開編輯模式（R175）
+            if (editingLayout && displayedLayout !is DisplayedLayout.Custom) finishEditLayout()
         }
     }
 
-    fun selectLayout(next: LayoutId) {
+    fun selectLayout(next: LayoutId) = selectLayout(LayoutChoice.Preset(next))
+
+    fun selectLayout(next: LayoutChoice) {
         // 單格全螢幕時按版型：先回到分割畫面，再切換版型（R20 AC6）
         exitSolo()
         keepControlsVisible()
         if (layout == next) return
+        // 編輯中選了其他版型：離開編輯模式（R175）
+        finishEditLayout()
         layout = next
         pauseHiddenSources()
         activeCell?.let { if (!isVisible(it)) activeCell = null }
-        val hidden = SlotRules.hiddenCount(slots, displayedLayout)
+        val hidden = SlotRules.hiddenCount(slots, visibleCount)
         if (hidden > 0) showToast("有 $hidden 個來源暫時隱藏")
         scheduleSave()
+    }
+
+    // 自訂版型（R175）
+
+    /** 編輯中的自訂版型；不在編輯模式、或畫面上不是自訂版型時為 null。 */
+    val editingCustom: CustomLayout?
+        get() = if (editingLayout) (displayedLayout as? DisplayedLayout.Custom)?.layout else null
+
+    /**
+     * 工具列的鉛筆：編輯目前的自訂版型；目前是固定版型時，先把畫面上看到的樣子複製成新的自訂版型。
+     * 單格全螢幕時先回到分割畫面；小視窗上下排時先關掉小視窗（格子區域太小，切不開）。
+     */
+    fun startEditLayout() {
+        exitSolo()
+        if (companionStacked) hideCompanion()
+        val shown = displayedLayout
+        if (shown is DisplayedLayout.Preset) {
+            if (customLayouts.size >= LayoutTree.MAX_CUSTOM_LAYOUTS) {
+                showToast("自訂版型最多 ${LayoutTree.MAX_CUSTOM_LAYOUTS} 個，請先刪除一個")
+                keepControlsVisible()
+                return
+            }
+            val id = LayoutTree.nextCustomId(customLayouts)
+            val tree = LayoutTree.presetToTree(shown.layout, ratiosFor(shown.layout), gridStacked)
+            customLayouts = customLayouts + CustomLayout(id, tree)
+            layout = LayoutChoice.Custom(id)
+            showToast("已建立「${LayoutTree.label(id)}」")
+            scheduleSave()
+        }
+        if (editingLayout) return
+        editingLayout = true
+        cancelSwap()
+        activeCell = null
+        // 編輯中工具列一直顯示（完成、刪除這個版型）
+        toolbarVisible = true
+        holdControls(true)
+    }
+
+    /** 完成（也用於返回鍵、選了其他版型）。 */
+    fun finishEditLayout() {
+        if (!editingLayout) return
+        editingLayout = false
+        confirmDeleteLayout = false
+        holdControls(false)
+    }
+
+    /** 第 index 格能不能往 dir 切開；可以時回傳 null。 */
+    fun splitBlock(index: Int, dir: SplitDir): LayoutTree.SplitBlock? {
+        val custom = editingCustom ?: return LayoutTree.SplitBlock.SMALL
+        return LayoutTree.splitBlocked(custom.tree, index, dir, gridWidthDp, gridHeightDp, ScreenRules.maxCustomCells(isLarge))
+    }
+
+    /** 左右切／上下切：新的空白格在右邊（下面），影片跟著原本的格子走。不能切時提示原因。 */
+    fun splitCell(index: Int, dir: SplitDir) {
+        val custom = editingCustom ?: return
+        when (splitBlock(index, dir)) {
+            LayoutTree.SplitBlock.MAX -> {
+                showToast(if (isLarge) "最多 ${LayoutTree.MAX_CELLS} 格" else "手機最多 ${ScreenRules.SMALL_MAX_CUSTOM_CELLS} 格")
+                return
+            }
+            LayoutTree.SplitBlock.SMALL -> {
+                showToast("這一格太小，不能再切")
+                return
+            }
+            null -> Unit
+        }
+        val before = slots
+        updateCustomTree(custom.id, LayoutTree.splitCell(custom.tree, index, dir))
+        slots = LayoutTree.slotsAfterSplit(slots, index)
+        followSources(before)
+        scheduleSave()
+    }
+
+    /** 刪除這格：空間交給相鄰的格子，這一格的影片變成暫時隱藏的來源。 */
+    fun removeCell(index: Int) {
+        val custom = editingCustom ?: return
+        if (custom.cellCount <= 1) {
+            showToast("至少要有 1 格")
+            return
+        }
+        val before = slots
+        val hadSource = slots.getOrNull(index) != null
+        val tree = LayoutTree.removeCell(custom.tree, index)
+        updateCustomTree(custom.id, tree)
+        slots = LayoutTree.slotsAfterRemove(slots, index, LayoutTree.cellCount(tree))
+        followSources(before)
+        pauseHiddenSources()
+        if (hadSource) showToast("有 ${SlotRules.hiddenCount(slots, visibleCount)} 個來源暫時隱藏")
+        scheduleSave()
+    }
+
+    /** 「刪除這個版型」：先跳出確認視窗。 */
+    fun requestDeleteLayout() {
+        if (editingCustom != null) confirmDeleteLayout = true
+    }
+
+    fun cancelDeleteLayout() {
+        confirmDeleteLayout = false
+    }
+
+    /** 確認刪除：換回預設版型 `2×2`，離開編輯模式。 */
+    fun deleteLayout() {
+        confirmDeleteLayout = false
+        val custom = editingCustom ?: return
+        finishEditLayout()
+        customLayouts = customLayouts.filterNot { it.id == custom.id }
+        layout = LayoutChoice.DEFAULT
+        pauseHiddenSources()
+        activeCell?.let { if (!isVisible(it)) activeCell = null }
+        val hidden = SlotRules.hiddenCount(slots, visibleCount)
+        showToast(if (hidden > 0) "已刪除「${custom.label}」，有 $hidden 個來源暫時隱藏" else "已刪除「${custom.label}」")
+        keepControlsVisible()
+        scheduleSave()
+    }
+
+    /** 拖曳自訂版型的分隔線（編輯模式內外都可以）。pos：在格子區域裡的位置（0–1）；length：這個方向的長度（dp）。 */
+    fun moveTreeDivider(divider: TreeDivider, pos: Double, length: Double) {
+        val custom = (displayedLayout as? DisplayedLayout.Custom)?.layout ?: return
+        updateCustomTree(custom.id, LayoutTree.moveDivider(custom.tree, divider, pos, length))
+        scheduleSave()
+    }
+
+    /** 雙擊自訂版型的分隔線：這條邊界回到這一組平分的位置。 */
+    fun resetTreeDivider(divider: TreeDivider, length: Double) {
+        val custom = (displayedLayout as? DisplayedLayout.Custom)?.layout ?: return
+        updateCustomTree(custom.id, LayoutTree.resetDivider(custom.tree, divider, length))
+        scheduleSave()
+    }
+
+    private fun updateCustomTree(id: String, tree: local.multiview.core.LayoutNode) {
+        customLayouts = customLayouts.map { if (it.id == id) it.copy(tree = tree) else it }
+    }
+
+    /** 切開、刪除格子後：最後點過的格子、小視窗連結的格子跟著它的影片走。 */
+    private fun followSources(before: Slots) {
+        fun follow(index: Int?): Int? {
+            val id = index?.let { before.getOrNull(it) }?.id ?: return index
+            return slots.indexOfFirst { it?.id == id }.takeIf { it >= 0 }
+        }
+        activeCell = follow(activeCell)
+        companionCell = follow(companionCell)
+        solo = follow(solo)
     }
 
     fun moveDivider(layout: LayoutId, axis: TrackAxis, index: Int, position: Double, min: Double) {
@@ -394,7 +585,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         scheduleSave()
     }
 
-    fun isVisible(index: Int): Boolean = SlotRules.isVisible(index, displayedLayout, solo)
+    fun isVisible(index: Int): Boolean = SlotRules.isVisible(index, visibleCount, solo)
 
     // 旋轉（R149）
 
@@ -479,8 +670,8 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
 
     // 拖曳換位（R149）
 
-    /** 可不可以換位：`1` 版型、小螢幕的暫時版型、單格全螢幕時不行。 */
-    val canSwap: Boolean get() = solo == null && displayedLayout == layout && layout != LayoutId.ONE
+    /** 可不可以換位：只有一格、小螢幕的暫時版型、單格全螢幕、編輯版型時不行。 */
+    val canSwap: Boolean get() = solo == null && !editingLayout && displayedLayout.choice == layout && !isSingleCell
 
     fun beginSwap(from: Int) {
         if (!canSwap || slots.getOrNull(from) == null || swapFrom != null) return
@@ -494,7 +685,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         if (swapFrom == null || gridWidth <= 0 || gridHeight <= 0) return
         val fx = x / gridWidth
         val fy = y / gridHeight
-        val rects = LayoutMath.cellRects(displayedLayout, ratiosFor(displayedLayout), gridStacked)
+        val rects = cellRects()
         val over = rects.indexOfFirst { fx >= it.x && fx < it.x + it.w && fy >= it.y && fy < it.y + it.h }
         swapOver = over.takeIf { it >= 0 }
     }
@@ -535,7 +726,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
             source.copy(muted = old.muted, volume = old.volume, brightness = old.brightness)
         } else {
             // 已經有顯示中的來源有聲音時，新來源靜音（R7 AC1）
-            source.copy(muted = AudioRules.initialMuted(slots, displayedLayout))
+            source.copy(muted = AudioRules.initialMuted(slots, visibleCount))
         }
         slots = SlotRules.set(slots, index, source)
         scheduleSave()
@@ -643,6 +834,11 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         if (listPanelOpen || companionOpen) {
             listPanelOpen = false
             hideCompanion()
+            return true
+        }
+        // 編輯版型中：等於按「完成」（R175）
+        if (editingLayout) {
+            finishEditLayout()
             return true
         }
         val index = activeCell ?: solo ?: visibleSlotIndices.singleOrNull { webPageOf(slots[it]?.id)?.mode == WebMode.PAGE }
@@ -764,7 +960,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
             return
         }
         exitSolo()
-        val index = SlotRules.firstEmptyVisible(slots, displayedLayout, solo)
+        val index = SlotRules.firstEmptyVisible(slots, visibleCount, solo)
         if (index == null) {
             pendingReplaceUrl = target
         } else {
@@ -822,12 +1018,12 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         if (companionStacked == stacked) return
         companionStacked = stacked
         // 變成上下排：上方的工具列收起（點影片時也不再出現，R163）
-        if (stacked) toolbarVisible = false
+        if (stacked && !editingLayout) toolbarVisible = false
     }
 
     /** 在影片上往上滑（R164）：會上下排而且小視窗沒開時打開小視窗；有作用時回傳 true。 */
     fun swipeUpCell(): Boolean {
-        if (companionOpen || !companionStackAvailable) return false
+        if (companionOpen || !companionStackAvailable || editingLayout) return false
         toggleCompanion()
         return true
     }
@@ -912,7 +1108,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
             is CompanionAction.Seek -> companionSource()?.let { players[it.id]?.seekTo(action.seconds) }
             is CompanionAction.Play -> {
                 val cell = companionCell
-                val empty = SlotRules.firstEmptyVisible(slots, displayedLayout, solo)
+                val empty = SlotRules.firstEmptyVisible(slots, visibleCount, solo)
                 when {
                     replaceLinkedCell && cell != null && companionSource() != null -> setSource(action.url, cell)?.let(::showToast)
                     empty != null -> {
@@ -933,7 +1129,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
 
     /** 點清單的一筆：放進第一個顯示中的空格；沒有空格時讓使用者選擇要取代哪一格（R21、R64）。 */
     fun openFromList(url: String) {
-        val index = SlotRules.firstEmptyVisible(slots, displayedLayout, solo)
+        val index = SlotRules.firstEmptyVisible(slots, visibleCount, solo)
         if (index == null) {
             pendingReplaceUrl = url
             return
@@ -1056,7 +1252,9 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         exitSolo()
         players.keys.toList().forEach(::releasePlayer)
         activeCell = null
+        finishEditLayout()
         layout = settings.layout
+        customLayouts = settings.customLayouts
         ratios = settings.ratios
         masterBrightness = settings.brightness
         youtubeMethods = settings.youtubeMethods
@@ -1351,11 +1549,11 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
 
     /** 工具列的全部播放／暫停：只要有任何一格在播放就全部暫停，否則全部播放（R8、R9）。 */
     val toggleAllAction: PlaybackRules.ToggleAction
-        get() = PlaybackRules.toggleAllAction(slots, displayedLayout, statuses, solo)
+        get() = PlaybackRules.toggleAllAction(slots, visibleCount, statuses, solo)
 
     fun toggleAll() {
         val action = toggleAllAction
-        for (index in PlaybackRules.controllableIndices(slots, displayedLayout, statuses, solo)) {
+        for (index in PlaybackRules.controllableIndices(slots, visibleCount, statuses, solo)) {
             val player = players[slots[index]?.id] ?: continue
             if (action == PlaybackRules.ToggleAction.PLAY) player.play() else player.pause()
         }
@@ -1506,7 +1704,8 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
     fun hideControls() {
         hideJob?.cancel()
         activeCell = null
-        toolbarVisible = false
+        // 編輯版型中工具列一直顯示（R175）
+        if (!editingLayout) toolbarVisible = false
     }
 
     /** 使用者還在操作：重新計算自動隱藏的時間。 */
@@ -1570,6 +1769,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
 
         val settings = baseSettings.copy(
             layout = layout,
+            customLayouts = customLayouts,
             ratios = ratios,
             brightness = masterBrightness,
             youtubeMethods = youtubeMethods,

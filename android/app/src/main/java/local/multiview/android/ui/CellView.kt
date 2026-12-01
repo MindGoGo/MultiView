@@ -55,7 +55,6 @@ import local.multiview.core.Brightness
 import local.multiview.core.SponsorBlockRules
 import kotlin.math.abs
 import local.multiview.core.CellSource
-import local.multiview.core.LayoutId
 import local.multiview.core.PlayStatus
 import local.multiview.core.ProgressRules
 
@@ -90,6 +89,8 @@ fun CellView(
     var skipHint by remember { mutableStateOf<String?>(null) }
     // 左上、右上角按鈕上方要留的距離：避開瀏海，工具列顯示時再避開工具列
     val topPadding = insets.calculateTopPadding() + if (touchesTop && model.toolbarVisible) ToolbarHeight else 0.dp
+    // 編輯自訂版型中（R175）：影片照常播放，格子的其他操作都不出現（由 LayoutEditOverlay 蓋住）
+    val editing = model.editingLayout && model.pipCell == null
 
     Box(modifier = Modifier.fillMaxSize().clipToBounds().background(Color.Black)) {
         if (player != null) PlayerHost(player)
@@ -98,12 +99,12 @@ fun CellView(
         val dim = Brightness.dimOpacity(source.brightness, model.masterBrightness).toFloat()
         if (dim > 0f) Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
 
-        if (!interactive) {
+        if (!interactive && !editing) {
             TouchLayer(model, index) { skipHint = it }
         }
 
         // 浮在影片上的操作按鈕與上下的漸層（R166）。放在中央的播放鈕、左上角的喇叭下面，漸層才不會蓋住它們
-        if (active) {
+        if (active && !editing) {
             val barInsets = PaddingValues(
                 start = insets.calculateStartPadding(LayoutDirection.Ltr),
                 end = insets.calculateEndPadding(LayoutDirection.Ltr),
@@ -113,7 +114,7 @@ fun CellView(
         }
 
         // 狀態：錯誤訊息、讀取動畫、中央的播放／暫停鈕
-        when (status) {
+        if (!editing) when (status) {
             PlayStatus.ERROR -> Text(
                 model.errors[source.id] ?: "無法播放",
                 color = Color.White,
@@ -168,7 +169,9 @@ fun CellView(
         // 左上角：工具列顯示時是喇叭按鈕（只切換這一格的聲音，用來讓多格同時出聲），旁邊是播放方式的小標示。
         // 操作列顯示時也有（R166：操作列不再有喇叭按鈕，上下排時也沒有工具列）
         val startInset = insets.calculateStartPadding(LayoutDirection.Ltr)
-        if (model.toolbarVisible || active) {
+        if (editing) {
+            // 編輯中不顯示喇叭與小喇叭
+        } else if (model.toolbarVisible || active) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -202,8 +205,8 @@ fun CellView(
                     )
                 }
             }
-        } else if (source.isAudible && model.pipCell == null && model.solo == null && model.displayedLayout != LayoutId.ONE) {
-            // 有聲音的格子一直顯示小喇叭（R7 AC5）。畫面上只有一格（版型 `1`、單格全螢幕）時不顯示（R162）
+        } else if (source.isAudible && model.pipCell == null && model.solo == null && !model.isSingleCell) {
+            // 有聲音的格子一直顯示小喇叭（R7 AC5）。畫面上只有一格（版型 `1`、只有一格的自訂版型、單格全螢幕）時不顯示（R162、R175）
             Icon(
                 AppIcons.VolumeUp,
                 contentDescription = "有聲音",
@@ -218,7 +221,7 @@ fun CellView(
         }
 
         // 整頁模式的網頁用小把手叫出操作列
-        if (!active && interactive) {
+        if (!active && interactive && !editing) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

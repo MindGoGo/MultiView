@@ -34,9 +34,14 @@ import local.multiview.android.AppModel
 import local.multiview.android.BuildConfig
 import local.multiview.core.AppInfo
 import local.multiview.core.Brightness
+import local.multiview.core.DisplayedLayout
+import local.multiview.core.LayoutChoice
 import local.multiview.core.PlaybackRules
 
-/** 畫面上方的工具列（R151）：版型、全部播放／暫停、全部靜音、總亮度、旋轉。畫面太窄時可以左右捲動。 */
+/**
+ * 畫面上方的工具列（R151）：版型、自訂版型與編輯版型（R175）、全部播放／暫停、全部靜音、總亮度、旋轉。
+ * 畫面太窄時可以左右捲動。
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Toolbar(model: AppModel, insets: PaddingValues) {
@@ -52,18 +57,26 @@ fun Toolbar(model: AppModel, insets: PaddingValues) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 版型：小螢幕只有 1、2
+            val shown = model.displayedLayout
             for (layout in model.availableLayouts) {
-                val selected = model.displayedLayout == layout
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) Accent.copy(alpha = 0.35f) else Color.Transparent)
-                        .clickable(onClickLabel = "版型 ${layout.label}") { model.selectLayout(layout) },
-                    contentAlignment = Alignment.Center,
-                ) {
+                val selected = shown == DisplayedLayout.Preset(layout)
+                LayoutButton(selected, "版型 ${layout.label}", onClick = { model.selectLayout(layout) }) {
                     LayoutIcon(layout, model.gridStacked, if (selected) Color.White else Color.White.copy(alpha = 0.55f))
                 }
+            }
+            // 自訂版型（R175）：小螢幕不列出超過 4 格的
+            for (custom in model.availableCustomLayouts) {
+                val selected = shown.choice == LayoutChoice.Custom(custom.id)
+                LayoutButton(selected, custom.label, onClick = { model.selectLayout(LayoutChoice.Custom(custom.id)) }) {
+                    LayoutIcon(custom, model.gridStacked, if (selected) Color.White else Color.White.copy(alpha = 0.55f))
+                }
+            }
+            // 編輯版型；編輯中換成「完成」與「刪除這個版型」
+            if (model.editingLayout) {
+                BarButton(AppIcons.Check, "完成", highlighted = true) { model.finishEditLayout() }
+                BarButton(AppIcons.Delete, "刪除這個版型") { model.requestDeleteLayout() }
+            } else {
+                BarButton(AppIcons.Edit, "編輯版型") { model.startEditLayout() }
             }
 
             Spacer(modifier = Modifier.width(8.dp))
@@ -126,5 +139,20 @@ fun Toolbar(model: AppModel, insets: PaddingValues) {
                 modifier = Modifier.padding(start = 6.dp),
             )
         }
+    }
+}
+
+/** 工具列的一個版型按鈕：選取時有底色。 */
+@Composable
+private fun LayoutButton(selected: Boolean, label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Accent.copy(alpha = 0.35f) else Color.Transparent)
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }

@@ -152,5 +152,13 @@ object AppIcons {
         "watchHere",
         "M20,4H4C2.9,4 2.01,4.9 2.01,6L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM9.5,16.5v-9l7,4.5L9.5,16.5z",
     )
+    /** 左右切（R175）：方框中間一條直線。 */
+    val SplitColumns = icon("splitColumns", "M3,5h18v14H3zM5,7v10h6V7zM13,7v10h6V7z")
+
+    /** 上下切（R175）：方框中間一條橫線。 */
+    val SplitRows = icon("splitRows", "M3,5h18v14H3zM5,7v4h14V7zM5,13v4h14v-4z")
+
+    /** 完成（R175）。 */
+    val Check = icon("check", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z")
     val ArrowBack = icon("arrowBack", "M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z")
 }
