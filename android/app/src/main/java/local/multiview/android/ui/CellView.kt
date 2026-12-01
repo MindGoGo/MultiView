@@ -58,8 +58,8 @@ import local.multiview.core.CellSource
 import local.multiview.core.PlayStatus
 import local.multiview.core.ProgressRules
 
-/** 工具列的高度（按鈕 44dp 加上下留白）。 */
-private val ToolbarHeight = 52.dp
+/** 工具列的高度（按鈕 44dp 加上下留白）。編輯版型的按鈕也用它避開工具列（R175）。 */
+internal val ToolbarHeight = 52.dp
 
 /** 在影片上往上滑超過這個距離就打開小視窗（R164）。 */
 private val SWIPE_UP_DISTANCE = 60.dp

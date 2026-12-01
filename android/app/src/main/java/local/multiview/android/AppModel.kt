@@ -487,7 +487,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         }
         val before = slots
         updateCustomTree(custom.id, LayoutTree.splitCell(custom.tree, index, dir))
-        slots = LayoutTree.slotsAfterSplit(slots, index)
+        slots = LayoutTree.slotsAfterSplit(slots, index, custom.cellCount)
         followSources(before)
         scheduleSave()
     }
@@ -555,7 +555,9 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
     /** 切開、刪除格子後：最後點過的格子、小視窗連結的格子跟著它的影片走。 */
     private fun followSources(before: Slots) {
         fun follow(index: Int?): Int? {
-            val id = index?.let { before.getOrNull(it) }?.id ?: return index
+            if (index == null) return null
+            // 空白格沒有影片可以跟：清掉（小視窗會改連第一個 YouTube 格子），不要指到別的格子
+            val id = before.getOrNull(index)?.id ?: return null
             return slots.indexOfFirst { it?.id == id }.takeIf { it >= 0 }
         }
         activeCell = follow(activeCell)
@@ -886,6 +888,8 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
             }
         }
         players.keys.toList().forEach(::releasePlayer)
+        // 編輯版型中：離開編輯模式，不然下次打開時工具列收起、格子被編輯的按鈕蓋住（Review M3）
+        finishEditLayout()
         activeCell = null
         toolbarVisible = false
         audioFocus.abandon()

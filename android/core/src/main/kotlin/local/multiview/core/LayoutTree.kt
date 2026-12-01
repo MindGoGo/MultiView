@@ -264,16 +264,18 @@ object LayoutTree {
 
     /**
      * 切開第 index 格後，格子裡的影片跟著格子走：新的空白格在 index + 1，後面的往後移一格。
-     * 從後面找一個空位拿掉；沒有空位時，最後一個（暫時隱藏的）來源放進新的格子，不會弄丟。
+     * count 是切開前的格數：只從看不到的格位（count 以後）找一個空位拿掉，看得到的格子才會全部往後移；
+     * 看不到的格位都有來源時，最後一個（暫時隱藏的）來源放進新的格子，不會弄丟。
      */
-    fun <T> slotsAfterSplit(slots: List<T?>, index: Int): List<T?> {
+    fun <T> slotsAfterSplit(slots: List<T?>, index: Int, count: Int): List<T?> {
+        if (index !in slots.indices) return slots
         val next = slots.toMutableList()
-        val empty = (next.size - 1 downTo index + 1).firstOrNull { next[it] == null }
+        val empty = (next.size - 1 downTo maxOf(count, index + 1)).firstOrNull { next[it] == null }
         if (empty != null) {
             next.removeAt(empty)
             next.add(index + 1, null)
         } else {
-            val last = if (next.isEmpty()) null else next.removeAt(next.size - 1)
+            val last = next.removeAt(next.size - 1)
             next.add((index + 1).coerceAtMost(next.size), last)
         }
         return next

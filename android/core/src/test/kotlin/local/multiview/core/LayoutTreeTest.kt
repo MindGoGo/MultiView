@@ -168,12 +168,26 @@ class LayoutTreeTest {
 
     @Test
     fun slotsFollowCellsWhenSplitting() {
-        assertEquals(listOf("a", null, "b", "c", null), LayoutTree.slotsAfterSplit(listOf("a", "b", "c", null, null), 0))
-        assertEquals(listOf("a", "b", null, null, "h"), LayoutTree.slotsAfterSplit(listOf("a", "b", null, "h", null), 1))
+        // 3 格（a、b、c），後面兩個看不到的格位
+        assertEquals(listOf("a", null, "b", "c", null), LayoutTree.slotsAfterSplit(listOf("a", "b", "c", null, null), 0, 3))
+        // 2 格（a、b），看不到的 h 留在看不到的地方
+        assertEquals(listOf("a", "b", null, "h"), LayoutTree.slotsAfterSplit(listOf("a", "b", "h", null), 1, 2))
         // 沒有空位：最後一個隱藏的來源放進新的格子，不會弄丟
-        assertEquals(listOf("a", "y", "b", "x"), LayoutTree.slotsAfterSplit(listOf("a", "b", "x", "y"), 0))
+        assertEquals(listOf("a", "y", "b", "x"), LayoutTree.slotsAfterSplit(listOf("a", "b", "x", "y"), 0, 2))
         // 9 個格位，長度不變
-        assertEquals(9, LayoutTree.slotsAfterSplit(List<String?>(9) { "s$it" }, 8).size)
+        assertEquals(9, LayoutTree.slotsAfterSplit(List<String?>(9) { "s$it" }, 7, 8).size)
+    }
+
+    @Test
+    fun slotsSplitKeepsVisibleEmptyCellInPlace() {
+        // Review M1：3 格 [A, 空, C]，看不到的格位全部有來源。在第 1 格切開：
+        // 原本的空白格和 C 都往後移一格（不能拿看得到的空白格來補），最後一個隱藏的來源放進新格子
+        val slots = listOf("A", null, "C", "H1", "H2", "H3", "H4", "H5", "H6")
+        val after = LayoutTree.slotsAfterSplit(slots, 0, 3)
+        assertEquals(listOf("A", "H6", null, "C", "H1", "H2", "H3", "H4", "H5"), after)
+        // 看不到的格位有空位時，新格子是空白的
+        val withRoom = listOf("A", null, "C", "H1", null, null, null, null, null)
+        assertEquals(listOf("A", null, null, "C", "H1", null, null, null, null), LayoutTree.slotsAfterSplit(withRoom, 0, 3))
     }
 
     @Test
@@ -263,6 +277,12 @@ class LayoutTreeTest {
         assertNull(LayoutTree.normalizeTree(j("cell")))
         // 超過 9 格
         assertNull(LayoutTree.normalizeTree(j(mapOf("kind" to "split", "dir" to "row", "sizes" to List(10) { 0.1 }, "children" to List(10) { cell }))))
+        // 很深的樹：每層 2 個子節點，所以 8 層剛好 9 格可以讀；更深的一定超過 9 格，不會讀進來（不會遞迴太深）
+        fun deep(levels: Int): Map<String, Any> =
+            if (levels == 0) cell else mapOf("kind" to "split", "dir" to "row", "sizes" to listOf(0.5, 0.5), "children" to listOf(cell, deep(levels - 1)))
+        assertEquals(9, LayoutTree.cellCount(LayoutTree.normalizeTree(j(deep(8)))!!))
+        assertNull(LayoutTree.normalizeTree(j(deep(9))))
+        assertNull(LayoutTree.normalizeTree(j(deep(30))))
     }
 
     @Test

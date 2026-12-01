@@ -127,7 +127,7 @@ fun GridView(model: AppModel, safeArea: EdgeInsets) {
                     } else {
                         EmptyCell(model, cell.index, insets)
                     }
-                    if (editing) LayoutEditOverlay(model, cell.index, insets)
+                    if (editing) LayoutEditOverlay(model, cell.index, insets, touchesTop)
                     // 拖曳換位中：手指所在的格子顯示外框
                     if (model.swapFrom != null && model.swapOver == cell.index && model.swapFrom != cell.index) {
                         Box(modifier = Modifier.fillMaxSize().border(4.dp, Accent))
