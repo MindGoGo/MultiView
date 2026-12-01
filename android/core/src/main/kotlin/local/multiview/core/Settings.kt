@@ -58,7 +58,10 @@ data class ListTab(val group: ListGroup = ListGroup.YOUTUBE, val tab: Tab = Tab.
 }
 
 data class Settings(
-    val layout: LayoutId = LayoutId.DEFAULT,
+    /** 設定的版型：固定版型或自訂版型（R175）。 */
+    val layout: LayoutChoice = LayoutChoice.DEFAULT,
+    /** 自訂版型（R175，格式同桌面版 R170），最多 5 個。 */
+    val customLayouts: List<CustomLayout> = emptyList(),
     /** 每種版型各自的分隔線比例；沒有的版型用平均分配。 */
     val ratios: Map<LayoutId, Ratios> = emptyMap(),
     /** 固定 9 個格位。 */
@@ -101,8 +104,11 @@ object SettingsCodec {
     /** 只接受合法的版型、比例與來源；其餘換成預設值。 */
     internal fun normalizeView(raw: JsonElement?): Settings {
         val root = obj(raw) ?: JsonObject(emptyMap())
+        val customLayouts = LayoutTree.normalizeCustomLayouts(root["customLayouts"])
         return Settings(
-            layout = LayoutId.fromRaw(string(root["layout"])) ?: LayoutId.DEFAULT,
+            // 指向不存在的自訂版型時用預設版型（R175）
+            layout = LayoutChoice.fromRaw(string(root["layout"]), customLayouts) ?: LayoutChoice.DEFAULT,
+            customLayouts = customLayouts,
             ratios = normalizeRatios(root["ratios"]),
             slots = normalizeSlots(root["slots"]),
             brightness = Brightness.normalize(root["brightness"]),
@@ -132,6 +138,7 @@ object SettingsCodec {
                 mapOf(
                     "version" to JsonPrimitive(VERSION),
                     "layout" to JsonPrimitive(settings.layout.raw),
+                    "customLayouts" to LayoutTree.encodeCustomLayouts(settings.customLayouts),
                     "ratios" to JsonObject(ratios),
                     "slots" to JsonArray(slots),
                     "brightness" to JsonPrimitive(settings.brightness),

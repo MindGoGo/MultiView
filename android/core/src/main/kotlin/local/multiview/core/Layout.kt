@@ -17,6 +17,53 @@ enum class LayoutId(val raw: String, val label: String, val cellCount: Int, inte
     }
 }
 
+/** 設定的版型：固定版型或自訂版型（R175）。設定檔裡是 `"2x2"` 或 `"custom:c1"`。 */
+sealed interface LayoutChoice {
+    val raw: String
+
+    data class Preset(val layout: LayoutId) : LayoutChoice {
+        override val raw: String get() = layout.raw
+    }
+
+    data class Custom(val id: String) : LayoutChoice {
+        override val raw: String get() = LayoutTree.CUSTOM_PREFIX + id
+    }
+
+    companion object {
+        val DEFAULT: LayoutChoice = Preset(LayoutId.DEFAULT)
+
+        /** 自訂版型要在 customs 裡找得到，否則 null。 */
+        fun fromRaw(raw: String?, customs: List<CustomLayout>): LayoutChoice? {
+            if (raw == null) return null
+            if (raw.startsWith(LayoutTree.CUSTOM_PREFIX)) {
+                val id = raw.removePrefix(LayoutTree.CUSTOM_PREFIX)
+                return if (customs.any { it.id == id }) Custom(id) else null
+            }
+            return LayoutId.fromRaw(raw)?.let(::Preset)
+        }
+    }
+}
+
+/** 畫面上實際顯示的版型（R149、R175）。 */
+sealed interface DisplayedLayout {
+    val cellCount: Int
+
+    data class Preset(val layout: LayoutId) : DisplayedLayout {
+        override val cellCount: Int get() = layout.cellCount
+    }
+
+    data class Custom(val layout: CustomLayout) : DisplayedLayout {
+        override val cellCount: Int get() = layout.cellCount
+    }
+
+    /** 對應的設定值（用來判斷有沒有被暫時換掉）。 */
+    val choice: LayoutChoice
+        get() = when (this) {
+            is Preset -> LayoutChoice.Preset(layout)
+            is Custom -> LayoutChoice.Custom(layout.id)
+        }
+}
+
 /** 各軌道（欄或列）的寬度比例，總和為 1。`1+3` 的 rows 是右欄內的三列。 */
 data class Ratios(val cols: List<Double>, val rows: List<Double>) {
     /** 數量對、都是正數、總和是 1。 */
@@ -143,6 +190,30 @@ object ScreenRules {
     /** 實際顯示的版型：小螢幕時，`2×2`、`3×3`、`1+3` 暫時用 `2` 顯示（不改變設定的版型）。 */
     fun displayedLayout(setting: LayoutId, isLarge: Boolean): LayoutId =
         if (isLarge || setting == LayoutId.ONE || setting == LayoutId.TWO) setting else LayoutId.TWO
+
+    /** 小螢幕的自訂版型最多幾格（R175）。 */
+    const val SMALL_MAX_CUSTOM_CELLS = 4
+
+    /** 自訂版型最多可以切幾格：大螢幕 9、小螢幕 4（R175）。 */
+    fun maxCustomCells(isLarge: Boolean): Int = if (isLarge) LayoutTree.MAX_CELLS else SMALL_MAX_CUSTOM_CELLS
+
+    /** 工具列列出的自訂版型：小螢幕不列出超過 4 格的（R175）。 */
+    fun availableCustomLayouts(customs: List<CustomLayout>, isLarge: Boolean): List<CustomLayout> =
+        customs.filter { it.cellCount <= maxCustomCells(isLarge) }
+
+    /**
+     * 實際顯示的版型（R175）：自訂版型找不到時用預設版型；小螢幕時超過 4 格的自訂版型暫時用 `2` 顯示。
+     * 固定版型照 [displayedLayout] 的規則。
+     */
+    fun displayedLayout(choice: LayoutChoice, customs: List<CustomLayout>, isLarge: Boolean): DisplayedLayout {
+        val custom = (choice as? LayoutChoice.Custom)?.let { selected -> customs.firstOrNull { it.id == selected.id } }
+        return when {
+            custom != null && custom.cellCount <= maxCustomCells(isLarge) -> DisplayedLayout.Custom(custom)
+            custom != null -> DisplayedLayout.Preset(LayoutId.TWO)
+            choice is LayoutChoice.Preset -> DisplayedLayout.Preset(displayedLayout(choice.layout, isLarge))
+            else -> DisplayedLayout.Preset(displayedLayout(LayoutId.DEFAULT, isLarge))
+        }
+    }
 
     /** 小螢幕的 `2` 版型：畫面比較高時上下排列，比較寬時左右排列。大螢幕一律左右排列。 */
     fun isStacked(width: Double, height: Double) = !isLarge(width, height) && height > width

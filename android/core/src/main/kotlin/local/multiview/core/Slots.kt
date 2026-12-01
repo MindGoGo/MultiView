@@ -63,8 +63,11 @@ object SlotRules {
      * 是否為顯示中的格位。單格全螢幕時（solo 為放大的格位）只有那一格顯示中，
      * 其他都視為隱藏的來源（R20 共用定義）。
      */
-    fun isVisible(index: Int, layout: LayoutId, solo: Int? = null): Boolean =
-        if (solo != null) index == solo else index < layout.cellCount
+    fun isVisible(index: Int, layout: LayoutId, solo: Int? = null): Boolean = isVisible(index, layout.cellCount, solo)
+
+    /** 同上，用版型的格數判斷（自訂版型用，R175）。 */
+    fun isVisible(index: Int, cellCount: Int, solo: Int? = null): Boolean =
+        if (solo != null) index == solo else index < cellCount
 
     fun set(slots: Slots, index: Int, source: CellSource?): Slots {
         if (index !in slots.indices) return slots
@@ -81,20 +84,26 @@ object SlotRules {
     }
 
     /** 不在目前版型中、但有來源的格位數（R4 AC4）。 */
-    fun hiddenCount(slots: Slots, layout: LayoutId): Int =
-        slots.withIndex().count { (index, source) -> source != null && !isVisible(index, layout) }
+    fun hiddenCount(slots: Slots, layout: LayoutId): Int = hiddenCount(slots, layout.cellCount)
+
+    fun hiddenCount(slots: Slots, cellCount: Int): Int =
+        slots.withIndex().count { (index, source) -> source != null && !isVisible(index, cellCount) }
 
     /** 第一個顯示中的空格（R21、R150）；沒有時回傳 null。 */
-    fun firstEmptyVisible(slots: Slots, layout: LayoutId, solo: Int? = null): Int? =
-        slots.indices.firstOrNull { slots[it] == null && isVisible(it, layout, solo) }
+    fun firstEmptyVisible(slots: Slots, layout: LayoutId, solo: Int? = null): Int? = firstEmptyVisible(slots, layout.cellCount, solo)
+
+    fun firstEmptyVisible(slots: Slots, cellCount: Int, solo: Int? = null): Int? =
+        slots.indices.firstOrNull { slots[it] == null && isVisible(it, cellCount, solo) }
 }
 
 /** 聲音規則（R7、R8、R152）。 */
 object AudioRules {
     /** 新來源是否靜音：已經有顯示中的來源有聲音時就靜音（R7 AC1）。 */
-    fun initialMuted(slots: Slots, layout: LayoutId, solo: Int? = null): Boolean =
+    fun initialMuted(slots: Slots, layout: LayoutId, solo: Int? = null): Boolean = initialMuted(slots, layout.cellCount, solo)
+
+    fun initialMuted(slots: Slots, cellCount: Int, solo: Int? = null): Boolean =
         slots.withIndex().any { (index, source) ->
-            source != null && SlotRules.isVisible(index, layout, solo) && source.isAudible
+            source != null && SlotRules.isVisible(index, cellCount, solo) && source.isAudible
         }
 
     /** 獨占聲音：只有第 index 格取消靜音，其他全部靜音（R7 AC2）。點空白格不影響聲音。 */

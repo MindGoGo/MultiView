@@ -27,7 +27,7 @@ class FileStoreTest {
     fun settingsRoundTrip() {
         val slots = MutableList<SavedSource?>(9) { null }
         slots[0] = SavedSource(url = "https://youtu.be/jfKfPfyJRdk", volume = 40)
-        val settings = Settings(layout = LayoutId.ONE_PLUS_THREE, slots = slots)
+        val settings = Settings(layout = LayoutChoice.Preset(LayoutId.ONE_PLUS_THREE), slots = slots)
         FileStore.saveSettings(settings, settingsFile)
         assertEquals(settings, FileStore.loadSettings(settingsFile))
         // 暫存檔不留下來

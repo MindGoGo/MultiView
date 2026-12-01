@@ -142,14 +142,21 @@ object PlaybackRules {
 
     /** 顯示中、有來源、而且不是錯誤狀態的格位（R8）。statuses 以來源的 id 為索引。 */
     fun controllableIndices(slots: Slots, layout: LayoutId, statuses: Map<Int, PlayStatus>, solo: Int? = null): List<Int> =
+        controllableIndices(slots, layout.cellCount, statuses, solo)
+
+    /** 同上，用版型的格數判斷（自訂版型用，R175）。 */
+    fun controllableIndices(slots: Slots, cellCount: Int, statuses: Map<Int, PlayStatus>, solo: Int? = null): List<Int> =
         slots.indices.filter { index ->
             val source = slots[index] ?: return@filter false
-            SlotRules.isVisible(index, layout, solo) && statuses[source.id] != PlayStatus.ERROR
+            SlotRules.isVisible(index, cellCount, solo) && statuses[source.id] != PlayStatus.ERROR
         }
 
     /** 只要有任何一格在播放就全部暫停，否則全部播放（R9）。 */
-    fun toggleAllAction(slots: Slots, layout: LayoutId, statuses: Map<Int, PlayStatus>, solo: Int? = null): ToggleAction {
-        val anyPlaying = controllableIndices(slots, layout, statuses, solo).any { index ->
+    fun toggleAllAction(slots: Slots, layout: LayoutId, statuses: Map<Int, PlayStatus>, solo: Int? = null): ToggleAction =
+        toggleAllAction(slots, layout.cellCount, statuses, solo)
+
+    fun toggleAllAction(slots: Slots, cellCount: Int, statuses: Map<Int, PlayStatus>, solo: Int? = null): ToggleAction {
+        val anyPlaying = controllableIndices(slots, cellCount, statuses, solo).any { index ->
             statuses[slots[index]?.id] == PlayStatus.PLAYING
         }
         return if (anyPlaying) ToggleAction.PAUSE else ToggleAction.PLAY

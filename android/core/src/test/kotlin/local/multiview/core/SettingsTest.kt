@@ -20,7 +20,7 @@ class SettingsTest {
     @Test
     fun defaults() {
         val settings = Settings()
-        assertEquals(LayoutId.GRID2, settings.layout)
+        assertEquals(LayoutChoice.Preset(LayoutId.GRID2), settings.layout)
         assertEquals(9, settings.slots.size)
         assertTrue(settings.slots.all { it == null })
         assertEquals(100, settings.brightness)
@@ -33,7 +33,7 @@ class SettingsTest {
     @Test
     fun roundTrip() {
         val settings = Settings(
-            layout = LayoutId.GRID3,
+            layout = LayoutChoice.Preset(LayoutId.GRID3),
             ratios = mapOf(LayoutId.TWO to Ratios(listOf(0.7, 0.3), listOf(1.0))),
             slots = slots(
                 0 to SavedSource(url = yt, muted = false, volume = 40),
@@ -93,7 +93,7 @@ class SettingsTest {
         val result = SettingsCodec.parse(text)
         assertFalse(result.corrupt)
         val settings = result.settings
-        assertEquals(LayoutId.GRID2, settings.layout)
+        assertEquals(LayoutChoice.Preset(LayoutId.GRID2), settings.layout)
         assertEquals(mapOf(LayoutId.GRID2 to Ratios(listOf(0.6, 0.4), listOf(0.5, 0.5))), settings.ratios)
         assertNull(settings.slots[0]) // 不支援的網址
         // 桌面版音量可以到 200，手機最高 100
@@ -108,7 +108,7 @@ class SettingsTest {
         val truncated = view(List(20) { mapOf("url" to yt) })
         assertEquals(9, truncated.slots.size)
         assertTrue(truncated.slots.all { it?.url == yt })
-        assertEquals(LayoutId.GRID2, SettingsCodec.normalizeView(null).layout)
+        assertEquals(LayoutChoice.Preset(LayoutId.GRID2), SettingsCodec.normalizeView(null).layout)
     }
 
     @Test
@@ -125,7 +125,7 @@ class SettingsTest {
         """
         val result = SettingsCodec.parse(text)
         assertFalse(result.corrupt)
-        assertEquals(LayoutId.GRID2, result.settings.layout)
+        assertEquals(LayoutChoice.Preset(LayoutId.GRID2), result.settings.layout)
         assertEquals(
             SavedSource(
                 url = yt, muted = false, volume = 40, adblock = true, quality = Quality.Auto, captions = null, audioLang = null,
