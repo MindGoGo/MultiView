@@ -432,15 +432,16 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
      * 單格全螢幕時先回到分割畫面；小視窗上下排時先關掉小視窗（格子區域太小，切不開）。
      */
     fun startEditLayout() {
+        // 已經有 5 個、不能建立新的：只提示，不離開全螢幕、不關小視窗
+        if (displayedLayout is DisplayedLayout.Preset && customLayouts.size >= LayoutTree.MAX_CUSTOM_LAYOUTS) {
+            showToast("自訂版型最多 ${LayoutTree.MAX_CUSTOM_LAYOUTS} 個，請先刪除一個")
+            keepControlsVisible()
+            return
+        }
         exitSolo()
         if (companionStacked) hideCompanion()
         val shown = displayedLayout
         if (shown is DisplayedLayout.Preset) {
-            if (customLayouts.size >= LayoutTree.MAX_CUSTOM_LAYOUTS) {
-                showToast("自訂版型最多 ${LayoutTree.MAX_CUSTOM_LAYOUTS} 個，請先刪除一個")
-                keepControlsVisible()
-                return
-            }
             val id = LayoutTree.nextCustomId(customLayouts)
             val tree = LayoutTree.presetToTree(shown.layout, ratiosFor(shown.layout), gridStacked)
             customLayouts = customLayouts + CustomLayout(id, tree)
@@ -495,6 +496,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
     /** 刪除這格：空間交給相鄰的格子，這一格的影片變成暫時隱藏的來源。 */
     fun removeCell(index: Int) {
         val custom = editingCustom ?: return
+        if (index !in 0 until custom.cellCount) return
         if (custom.cellCount <= 1) {
             showToast("至少要有 1 格")
             return
@@ -985,6 +987,8 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         if (companionOpen) {
             hideCompanion()
         } else {
+            // 編輯版型中打開小視窗：先離開編輯模式（上下排時格子區域會縮小，切不開，R175）
+            finishEditLayout()
             listPanelOpen = false
             if (companionSource() == null) {
                 // 還沒點過 YouTube 的格子：先連結第一個顯示中的 YouTube 格子

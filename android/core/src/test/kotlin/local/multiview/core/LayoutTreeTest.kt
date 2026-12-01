@@ -224,6 +224,21 @@ class LayoutTreeTest {
     }
 
     @Test
+    fun dragDividerWhenSpaceIsTooSmall() {
+        // 直向切成上下 4 格後轉成橫向，高 340dp：一格至少 90/340，4 格加起來超過畫面。
+        // 拖曳時停在兩側一樣不夠的位置（第 1 條線的兩側：上面 1 格、下面 1 格，各一半）
+        val tree = col(List(4) { 0.25 }, List(4) { Cell })
+        val first = LayoutTree.dividers(tree)[0]
+        val moved = LayoutTree.moveDivider(tree, first, 0.0, 340.0) as LayoutNode.Split
+        assertClose(listOf(0.25, 0.25, 0.25, 0.25), moved.sizes)
+        // 比例不平均時，拖曳會把這條線拉回中間，不會一動也不動
+        val uneven = col(listOf(0.1, 0.4, 0.25, 0.25), List(4) { Cell })
+        val fixed = LayoutTree.moveDivider(uneven, LayoutTree.dividers(uneven)[0], 0.0, 340.0) as LayoutNode.Split
+        assertClose(listOf(0.25, 0.25, 0.25, 0.25), fixed.sizes)
+        assertClose(listOf(0.25, 0.25, 0.25, 0.25), (LayoutTree.resetDivider(uneven, LayoutTree.dividers(uneven)[0], 340.0) as LayoutNode.Split).sizes)
+    }
+
+    @Test
     fun sideWithSeveralCellsNeedsMoreRoom() {
         val tree = row(listOf(0.5, 0.5), listOf(Cell, col(listOf(0.5, 0.5), listOf(Cell, row(listOf(0.5, 0.5), listOf(Cell, Cell))))))
         val outer = LayoutTree.dividers(tree)[0]

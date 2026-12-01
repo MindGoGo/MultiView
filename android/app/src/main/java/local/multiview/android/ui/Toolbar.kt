@@ -130,7 +130,8 @@ fun Toolbar(model: AppModel, insets: PaddingValues) {
             BarButton(AppIcons.List, "清單", highlighted = model.listPanelOpen) { model.toggleListPanel() }
             BarButton(AppIcons.Settings, "設定") { model.settingsOpen = true }
 
-            BarButton(AppIcons.ExpandLess, "隱藏工具列") { model.hideControls() }
+            // 編輯版型中工具列一直顯示，不放「隱藏工具列」（R175）
+            if (!model.editingLayout) BarButton(AppIcons.ExpandLess, "隱藏工具列") { model.hideControls() }
 
             Text(
                 AppInfo.versionLabel(BuildConfig.VERSION_NAME),

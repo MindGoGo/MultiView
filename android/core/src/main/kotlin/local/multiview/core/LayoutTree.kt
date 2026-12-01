@@ -156,8 +156,9 @@ object LayoutTree {
         val edges = group.sizes.runningFold(0.0) { sum, size -> sum + size }
         val low = edges[divider.index] + minUnits(group.children[divider.index], axis) * unit
         val high = edges[divider.index + 2] - minUnits(group.children[divider.index + 1], axis) * unit
-        if (low > high) return tree
-        val local = ((pos - divider.start) / divider.span).coerceIn(low, high)
+        // 轉向、改變畫面大小後空間不夠（兩側的最小長度加起來超過這一段）：
+        // 停在兩側一樣不夠的位置，拖曳、雙擊才有反應，不會像壞掉一樣不動（Review）
+        val local = if (low > high) (low + high) / 2 else ((pos - divider.start) / divider.span).coerceIn(low, high)
         val sizes = group.sizes.toMutableList()
         sizes[divider.index] = local - edges[divider.index]
         sizes[divider.index + 1] = edges[divider.index + 2] - local
