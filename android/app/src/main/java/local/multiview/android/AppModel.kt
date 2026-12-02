@@ -293,6 +293,9 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
     /** 進入單格全螢幕時自動轉成了橫向，離開時要轉回原本的方向。 */
     private var rotatedForSolo = false
 
+    /** 進入單格全螢幕前，`2` 版型是不是上下排列。全螢幕中按鉛筆時，複製的是回到分割畫面後看到的樣子（R175 Review M1）。 */
+    private var stackedBeforeSolo = false
+
     /** 旋轉按鈕固定的方向：true 橫向、false 直向、null 沒有固定（跟著裝置旋轉）。 */
     private var lockedLandscape: Boolean? = null
 
@@ -438,12 +441,14 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
             keepControlsVisible()
             return
         }
+        // 全螢幕中：gridStacked 是全螢幕時的值，轉回原本的方向、重新排版要等一下，用進入全螢幕前記下的值
+        val stacked = if (solo != null) stackedBeforeSolo else gridStacked
         exitSolo()
         if (companionStacked) hideCompanion()
         val shown = displayedLayout
         if (shown is DisplayedLayout.Preset) {
             val id = LayoutTree.nextCustomId(customLayouts)
-            val tree = LayoutTree.presetToTree(shown.layout, ratiosFor(shown.layout), gridStacked)
+            val tree = LayoutTree.presetToTree(shown.layout, ratiosFor(shown.layout), stacked)
             customLayouts = customLayouts + CustomLayout(id, tree)
             layout = LayoutChoice.Custom(id)
             showToast("已建立「${LayoutTree.label(id)}」")
@@ -477,7 +482,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         val custom = editingCustom ?: return
         when (splitBlock(index, dir)) {
             LayoutTree.SplitBlock.MAX -> {
-                showToast(if (isLarge) "最多 ${LayoutTree.MAX_CELLS} 格" else "手機最多 ${ScreenRules.SMALL_MAX_CUSTOM_CELLS} 格")
+                showToast(if (isLarge) "最多 ${LayoutTree.MAX_CELLS} 格" else "小畫面最多 ${ScreenRules.SMALL_MAX_CUSTOM_CELLS} 格")
                 return
             }
             LayoutTree.SplitBlock.SMALL -> {
@@ -629,6 +634,7 @@ class AppModel(private val appContext: Context, directory: File = appContext.fil
         if (solo != null || slots.getOrNull(index) == null || !isVisible(index)) return
         // 上下排時按全螢幕：關掉小視窗，照常轉成橫向的全螢幕（R164；R162 原本是不轉，看起來像沒有作用）
         if (companionStacked) hideCompanion()
+        stackedBeforeSolo = gridStacked
         // 手機直向時轉成橫向（關了自動旋轉、或用旋轉按鈕固定成直向也一樣），離開時轉回原本的方向
         val host = host
         if (host != null && !isLarge && host.isPortrait) {

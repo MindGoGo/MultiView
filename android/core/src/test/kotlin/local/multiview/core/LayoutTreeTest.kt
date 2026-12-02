@@ -292,6 +292,7 @@ class LayoutTreeTest {
         assertNull(LayoutTree.normalizeTree(j("cell")))
         // 超過 9 格
         assertNull(LayoutTree.normalizeTree(j(mapOf("kind" to "split", "dir" to "row", "sizes" to List(10) { 0.1 }, "children" to List(10) { cell }))))
+        assertNull(LayoutTree.normalizeTree(j(mapOf("kind" to "split", "dir" to "row", "sizes" to List(50_000) { 1.0 / 50_000 }, "children" to List(50_000) { cell }))))
         // 很深的樹：每層 2 個子節點，所以 8 層剛好 9 格可以讀；更深的一定超過 9 格，不會讀進來（不會遞迴太深）
         fun deep(levels: Int): Map<String, Any> =
             if (levels == 0) cell else mapOf("kind" to "split", "dir" to "row", "sizes" to listOf(0.5, 0.5), "children" to listOf(cell, deep(levels - 1)))

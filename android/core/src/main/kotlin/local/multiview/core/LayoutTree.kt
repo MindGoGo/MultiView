@@ -327,7 +327,8 @@ object LayoutTree {
         val dir = SplitDir.fromRaw(JsonValues.string(root["dir"])) ?: return null
         val sizesRaw = JsonValues.array(root["sizes"]) ?: return null
         val childrenRaw = JsonValues.array(root["children"]) ?: return null
-        if (childrenRaw.size < 2 || sizesRaw.size != childrenRaw.size) return null
+        // 一組最多 9 個子節點：太多時直接略過，不逐一讀完
+        if (childrenRaw.size !in 2..MAX_CELLS || sizesRaw.size != childrenRaw.size) return null
         val sizes = sizesRaw.map { value -> JsonValues.number(value)?.takeIf { it > 0 } ?: return null }
         if (abs(sizes.sum() - 1) > 1e-6) return null
         val children = childrenRaw.map { normalizeTree(it, depth + 1) ?: return null }

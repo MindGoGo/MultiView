@@ -184,7 +184,7 @@ struct RootView: View {
         }
         // 刪除自訂版型的確認（R175）
         .alert(
-            "要刪除「\(model.editingCustom?.label ?? "")」嗎？",
+            "要刪除「\(model.deletingLayoutLabel)」嗎？",
             isPresented: Binding(get: { model.confirmDeleteLayout }, set: { model.confirmDeleteLayout = $0 })
         ) {
             Button("刪除", role: .destructive) {

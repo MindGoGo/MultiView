@@ -621,7 +621,7 @@
   - AC4：往上滑影片或按工具列打開小視窗：影片從中間往上移，小視窗從下往上滑入。
 
 ### R175：自訂版型（iOS 0.0.42；和 Android 版 0.0.25 共用編號）
-- 狀態：需求｜規格｜定版｜實作｜測試｜**Review**｜完成
+- 狀態：需求｜規格｜定版｜實作｜測試｜**Review**（修正中）｜完成
 - 背景：Android 版 0.0.25 先做，使用者實測切開、刪除都正常（2026-12-02）。使用者要求 iOS 版也加上，行為和 Android 相同。行為、驗收條件、設計原則都在 [android-custom-layouts.md](android-custom-layouts.md)，包含兩輪 review 之後的修正；這一節只寫 iOS 的做法與差異。
 - 描述（和 Android 相同的部分不重複）：
   - iPhone（小螢幕，寬或高小於 600pt）最多 4 格，iPad 9 格；最小格子 160×90pt；最多 5 個自訂版型；小螢幕不列出超過 4 格的版型，暫時用 `2` 顯示；轉向時照原樣顯示；只有一格的自訂版型等於版型 `1`（R162–R164 的上下排小視窗、往上滑打開、不顯示小喇叭）。
@@ -631,6 +631,7 @@
     - iPad 的分割畫面、Slide Over、幕前調度讓 App 變成小螢幕、而且編輯中的版型超過 4 格時，離開編輯模式（同 Android 的摺疊機）。
     - App 切到背景時不離開編輯模式（iOS 的畫面不會像 Android 的 Activity 被回收；App 被系統結束時編輯狀態本來就不保存）。
     - 編輯中工具列一直顯示：`companionStacked` 變成上下排時不收起工具列（打開小視窗會先離開編輯，這只是保險）。
+    - Review 修正：全螢幕中按鉛筆時，`2` 的上下排列用進入全螢幕前記下的值（`stackedBeforeSolo`；轉回直向、重新排版要等一下）；刪除確認視窗的標題在打開時記下版型名稱；讀檔時一組超過 9 個子節點直接略過。這三項 Android 版 0.0.26 也一起修。
   - 做法：
     - `MultiViewCore`：新增 `LayoutTree.swift`（照搬 Android 的 `LayoutTree.kt`：切割樹、分隔線、切開、刪除、影片跟著格子走、`presetToTree`、讀寫、`nextCustomId`）；`Layout.swift` 加 `LayoutChoice`、`DisplayedLayout`、`ScreenRules` 的自訂版型規則；`Slots.swift`、`Progress.swift` 加用格數判斷的版本；`Settings.swift` 的 `layout` 改成 `LayoutChoice`、加 `customLayouts`。
     - App：`AppModel.swift`（狀態、編輯、切開、刪除、刪除版型、自訂版型的分隔線、`isSingleCell`、打開小視窗時離開編輯）、`Grid/GridView.swift`（依 `DisplayedLayout` 排格子與分隔線、編輯中蓋上按鈕、空白格換成黑色）、新檔 `Grid/LayoutEditOverlay.swift`、`Grid/ToolbarView.swift`（自訂版型的縮圖、鉛筆／完成／垃圾桶，編輯中不放隱藏工具列）、`Cell/CellView.swift`（編輯中只留影片與亮度）、`App/RootView.swift`（`isSingleCell`、刪除版型的確認視窗）。圖示用 SF Symbols（`rectangle.split.2x1`、`rectangle.split.1x2`、`trash`、`pencil`、`checkmark`）。
@@ -770,6 +771,7 @@
 
 | 日期 | 變更 | 原因 |
 |---|---|---|
+| 2026-12-02 | R175 Review 修正（全螢幕中複製 `2` 的方向、「小畫面最多 4 格」、確認視窗的標題、讀檔的子節點數量；AC14 的前提、編輯中的遮罩寫進規格；實機驗收加上網頁格子被擋住、全螢幕中按鉛筆） | 獨立 subagent 審查 |
 | 2026-12-02 | 新增 R175（0.0.42，和 Android 版共用編號）：自訂版型，行為同 android-custom-layouts.md | 使用者要求，Android 版 0.0.25 實測正常 |
 | 2026-11-24 | R165–R167 的標題註明 Android 版 0.0.24 照搬（做法見 [android-app.md](android-app.md)） | iOS 版實測通過後使用者要求搬到 Android 版 |
 | 2026-11-24 | R167（0.0.41）：打開小視窗時標題列跟著小視窗滑上來；記錄 0.0.40 實測（分頁可以拖、沒有閃動、其他比例的影片與門檻都沒問題） | 使用者實測 0.0.40：打開時標題列先出現在最後位置、蓋住影片 |

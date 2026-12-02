@@ -351,7 +351,8 @@ public enum LayoutTree {
               let dir = JSON.string(object["dir"]).flatMap(SplitDir.init(rawValue:)),
               let sizesRaw = JSON.array(object["sizes"]),
               let childrenRaw = JSON.array(object["children"]),
-              childrenRaw.count >= 2, sizesRaw.count == childrenRaw.count
+              // 一組最多 9 個子節點：太多時直接略過，不逐一讀完
+              (2...maxCells).contains(childrenRaw.count), sizesRaw.count == childrenRaw.count
         else { return nil }
         var sizes: [Double] = []
         for value in sizesRaw {

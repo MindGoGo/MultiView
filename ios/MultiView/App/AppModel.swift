@@ -59,6 +59,8 @@ final class AppModel {
     private(set) var editingLayout = false
     /// 「刪除這個版型」的確認視窗開著（R175）。
     var confirmDeleteLayout = false
+    /// 確認視窗要刪除的版型名稱：打開時記下，收起的動畫中標題才不會變成空的（R175 Review L4）。
+    private(set) var deletingLayoutLabel = ""
     /// 畫面上方的提示文字，幾秒後自動消失。
     private(set) var toast: String?
     /// 目前使用的 yt-dlp 版本；還不知道時為 nil（R136）。
@@ -128,6 +130,8 @@ final class AppModel {
     @ObservationIgnored private var controlsHeld = false
     /// 進入單格全螢幕時自動轉成了橫向，離開時要轉回直向。
     @ObservationIgnored private var rotatedForSolo = false
+    /// 進入單格全螢幕前，`2` 版型是不是上下排列。全螢幕中按鉛筆時，複製的是回到分割畫面後看到的樣子（R175 Review M1）。
+    @ObservationIgnored private var stackedBeforeSolo = false
     /// 畫面方向被固定了（工具列的旋轉按鈕）；圖示跟著改變。
     private(set) var orientationLocked = false
     /// 單格全螢幕（橫向）中打開小視窗時轉成了直向（R162：上面影片、下面小視窗），關掉小視窗時轉回橫向。
@@ -313,13 +317,15 @@ final class AppModel {
             keepControlsVisible()
             return
         }
+        // 全螢幕中：`gridStacked` 是全螢幕時的值，轉回原本的方向、重新排版要等一下，用進入全螢幕前記下的值
+        let stacked = solo != nil ? stackedBeforeSolo : gridStacked
         exitSolo()
         if companionStacked {
             hideCompanion()
         }
         if case let .preset(preset) = displayedLayout {
             let id = LayoutTree.nextCustomID(customLayouts)
-            let tree = LayoutTree.presetToTree(preset, ratios(for: preset), stacked: gridStacked)
+            let tree = LayoutTree.presetToTree(preset, ratios(for: preset), stacked: stacked)
             customLayouts.append(CustomLayout(id: id, tree: tree))
             layout = .custom(id)
             showToast("已建立「\(LayoutTree.label(id))」")
@@ -356,7 +362,7 @@ final class AppModel {
         guard let custom = editingCustom else { return }
         switch splitBlock(index, dir) {
         case .max:
-            showToast(isLarge ? "最多 \(LayoutTree.maxCells) 格" : "手機最多 \(ScreenRules.smallMaxCustomCells) 格")
+            showToast(isLarge ? "最多 \(LayoutTree.maxCells) 格" : "小畫面最多 \(ScreenRules.smallMaxCustomCells) 格")
             return
         case .small:
             showToast("這一格太小，不能再切")
@@ -393,7 +399,8 @@ final class AppModel {
 
     /// 「刪除這個版型」：先跳出確認視窗。
     func requestDeleteLayout() {
-        if editingCustom != nil {
+        if let custom = editingCustom {
+            deletingLayoutLabel = custom.label
             confirmDeleteLayout = true
         }
     }
@@ -479,6 +486,7 @@ final class AppModel {
         if companionStacked {
             hideCompanion()
         }
+        stackedBeforeSolo = gridStacked
         // iPhone 直向時轉成橫向（關了自動旋轉也一樣），離開時轉回來
         if UIDevice.current.userInterfaceIdiom == .phone, Orientation.locked == nil, Orientation.isPortrait {
             rotatedForSolo = true

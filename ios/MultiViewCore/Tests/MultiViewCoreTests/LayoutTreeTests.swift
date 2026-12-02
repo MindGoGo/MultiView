@@ -251,6 +251,7 @@ final class LayoutTreeTests: XCTestCase {
         XCTAssertNil(LayoutTree.normalizeTree(split("row", [true, 0.5], [cell, cell])))
         XCTAssertNil(LayoutTree.normalizeTree("cell"))
         XCTAssertNil(LayoutTree.normalizeTree(split("row", Array(repeating: 0.1, count: 10), Array(repeating: cell, count: 10))))
+        XCTAssertNil(LayoutTree.normalizeTree(split("row", Array(repeating: 1.0 / 50_000, count: 50_000), Array(repeating: cell, count: 50_000))))
         // 很深的樹：每層 2 個子節點，8 層剛好 9 格可以讀；更深的一定超過 9 格
         func deep(_ levels: Int) -> [String: Any] {
             levels == 0 ? cell : split("row", [0.5, 0.5], [cell, deep(levels - 1)])
