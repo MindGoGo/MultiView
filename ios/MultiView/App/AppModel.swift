@@ -11,8 +11,10 @@ import WebKit
 final class AppModel {
     // MARK: 會保存的設定
 
-    /// 設定的版型。小螢幕時實際顯示的版型見 displayedLayout（R124）。
-    private(set) var layout: LayoutID
+    /// 設定的版型（固定或自訂，R175）。小螢幕時實際顯示的版型見 displayedLayout（R124）。
+    private(set) var layout: LayoutChoice
+    /// 自訂版型（R175），最多 5 個，iPhone 和 iPad 共用。
+    private(set) var customLayouts: [CustomLayout]
     private(set) var ratios: [LayoutID: Ratios]
     private(set) var slots: Slots
     /// 總亮度（R41、R130）。
@@ -53,6 +55,10 @@ final class AppModel {
     private(set) var swapFrom: Int?
     private(set) var swapOver: Int?
     private(set) var toolbarVisible = false
+    /// 編輯自訂版型中（R175）。不保存。編輯中工具列一直顯示。
+    private(set) var editingLayout = false
+    /// 「刪除這個版型」的確認視窗開著（R175）。
+    var confirmDeleteLayout = false
     /// 畫面上方的提示文字，幾秒後自動消失。
     private(set) var toast: String?
     /// 目前使用的 yt-dlp 版本；還不知道時為 nil（R136）。
@@ -79,7 +85,8 @@ final class AppModel {
     /// 點影片只出現格子的操作列，不出現上方的工具列（R163：工具列會蓋住大半部影片）。
     var companionStacked = false {
         didSet {
-            if companionStacked, !oldValue {
+            // 編輯版型中工具列一直顯示（R175）
+            if companionStacked, !oldValue, !editingLayout {
                 toolbarVisible = false
             }
         }
@@ -177,6 +184,7 @@ final class AppModel {
         baseSettings = settings
         lists = FileStore.loadLists(at: listsURL)
         layout = settings.layout
+        customLayouts = settings.customLayouts
         ratios = settings.ratios
         masterBrightness = settings.brightness
         youtubeMethods = AppModel.initialMethods(settings.youtubeMethods)
@@ -220,39 +228,220 @@ final class AppModel {
 
     // MARK: 版型
 
-    /// 實際顯示的版型：小螢幕時 `2×2`、`3×3`、`1+3` 暫時用 `2` 顯示（R124）。
-    var displayedLayout: LayoutID {
-        ScreenRules.displayedLayout(layout, isLarge: isLarge)
+    /// 實際顯示的版型：小螢幕時 `2×2`、`3×3`、`1+3`、超過 4 格的自訂版型暫時用 `2` 顯示（R124、R175）。
+    var displayedLayout: DisplayedLayout {
+        ScreenRules.displayedLayout(layout, customs: customLayouts, isLarge: isLarge)
+    }
+
+    /// 畫面上的格數（不含單格全螢幕）。
+    var visibleCount: Int {
+        displayedLayout.cellCount
+    }
+
+    /// 畫面上只有一格（版型 `1` 或只有一格的自訂版型，R175）：小喇叭、上下排小視窗、換位的規則用。
+    var isSingleCell: Bool {
+        visibleCount == 1
     }
 
     var availableLayouts: [LayoutID] {
         ScreenRules.availableLayouts(isLarge: isLarge)
     }
 
+    /// 工具列列出的自訂版型：小螢幕不列出超過 4 格的（R175）。
+    var availableCustomLayouts: [CustomLayout] {
+        ScreenRules.availableCustomLayouts(customLayouts, isLarge: isLarge)
+    }
+
     func ratios(for layout: LayoutID) -> Ratios {
         ratios[layout] ?? Ratios.defaults(for: layout)
+    }
+
+    /// 每一格在格子區域裡的位置（0–1），依格子編號。
+    func cellRects(_ shown: DisplayedLayout, stacked: Bool) -> [FracRect] {
+        switch shown {
+        case let .preset(layout): return LayoutMath.cellRects(layout, ratios(for: layout), stacked: stacked)
+        case let .custom(custom): return LayoutTree.rects(custom.tree)
+        }
     }
 
     func setScreen(isLarge: Bool) {
         guard self.isLarge != isLarge else { return }
         self.isLarge = isLarge
         pauseHiddenSources()
+        // 變成小螢幕（iPad 分割畫面）、編輯中的版型超過 4 格而暫時用 `2` 顯示：離開編輯模式（R175）
+        if editingLayout, case .preset = displayedLayout {
+            finishEditLayout()
+        }
     }
 
     func setLayout(_ layout: LayoutID) {
+        setLayout(.preset(layout))
+    }
+
+    func setLayout(_ layout: LayoutChoice) {
         // 單格全螢幕時按版型：先回到分割畫面，再切換版型（R20 AC6）
         exitSolo()
         guard self.layout != layout else { return }
+        // 編輯中選了其他版型：離開編輯模式（R175）
+        finishEditLayout()
         self.layout = layout
         pauseHiddenSources()
         if let activeCell, !isVisible(activeCell) {
             self.activeCell = nil
         }
-        let hidden = SlotRules.hiddenCount(slots, layout: layout)
+        let hidden = SlotRules.hiddenCount(slots, cellCount: visibleCount)
         if hidden > 0 {
             showToast("有 \(hidden) 個來源暫時隱藏")
         }
         scheduleSave()
+    }
+
+    // MARK: 自訂版型（R175）
+
+    /// 編輯中的自訂版型；不在編輯模式、或畫面上不是自訂版型時為 nil。
+    var editingCustom: CustomLayout? {
+        guard editingLayout, case let .custom(custom) = displayedLayout else { return nil }
+        return custom
+    }
+
+    /// 工具列的鉛筆：編輯目前的自訂版型；目前是固定版型時，先把畫面上看到的樣子複製成新的自訂版型。
+    /// 單格全螢幕時先回到分割畫面；小視窗上下排時先關掉小視窗（格子區域太小，切不開）。
+    func startEditLayout() {
+        // 已經有 5 個、不能建立新的：只提示，不離開全螢幕、不關小視窗
+        if case .preset = displayedLayout, customLayouts.count >= LayoutTree.maxCustomLayouts {
+            showToast("自訂版型最多 \(LayoutTree.maxCustomLayouts) 個，請先刪除一個")
+            keepControlsVisible()
+            return
+        }
+        exitSolo()
+        if companionStacked {
+            hideCompanion()
+        }
+        if case let .preset(preset) = displayedLayout {
+            let id = LayoutTree.nextCustomID(customLayouts)
+            let tree = LayoutTree.presetToTree(preset, ratios(for: preset), stacked: gridStacked)
+            customLayouts.append(CustomLayout(id: id, tree: tree))
+            layout = .custom(id)
+            showToast("已建立「\(LayoutTree.label(id))」")
+            scheduleSave()
+        }
+        guard !editingLayout else { return }
+        editingLayout = true
+        cancelSwap()
+        activeCell = nil
+        // 編輯中工具列一直顯示（完成、刪除這個版型）
+        hideTask?.cancel()
+        toolbarVisible = true
+    }
+
+    /// 完成（也用於選了其他版型、打開小視窗）。
+    func finishEditLayout() {
+        guard editingLayout else { return }
+        editingLayout = false
+        confirmDeleteLayout = false
+        keepControlsVisible()
+    }
+
+    /// 第 index 格能不能往 dir 切開；可以時回傳 nil。
+    func splitBlock(_ index: Int, _ dir: SplitDir) -> LayoutTree.SplitBlock? {
+        guard let custom = editingCustom else { return .small }
+        return LayoutTree.splitBlocked(
+            custom.tree, index, dir, width: gridSize.width, height: gridSize.height,
+            maxCells: ScreenRules.maxCustomCells(isLarge: isLarge)
+        )
+    }
+
+    /// 左右切／上下切：新的空白格在右邊（下面），影片跟著原本的格子走。不能切時提示原因。
+    func splitCell(_ index: Int, _ dir: SplitDir) {
+        guard let custom = editingCustom else { return }
+        switch splitBlock(index, dir) {
+        case .max:
+            showToast(isLarge ? "最多 \(LayoutTree.maxCells) 格" : "手機最多 \(ScreenRules.smallMaxCustomCells) 格")
+            return
+        case .small:
+            showToast("這一格太小，不能再切")
+            return
+        case nil:
+            break
+        }
+        let before = slots
+        updateCustomTree(custom.id, LayoutTree.splitCell(custom.tree, index, dir))
+        slots = LayoutTree.slotsAfterSplit(slots, index, count: custom.cellCount)
+        followSources(before)
+        scheduleSave()
+    }
+
+    /// 刪除這格：空間交給相鄰的格子，這一格的影片變成暫時隱藏的來源。
+    func removeCell(_ index: Int) {
+        guard let custom = editingCustom, (0..<custom.cellCount).contains(index) else { return }
+        guard custom.cellCount > 1 else {
+            showToast("至少要有 1 格")
+            return
+        }
+        let before = slots
+        let hadSource = slots.indices.contains(index) && slots[index] != nil
+        let tree = LayoutTree.removeCell(custom.tree, index)
+        updateCustomTree(custom.id, tree)
+        slots = LayoutTree.slotsAfterRemove(slots, index, count: LayoutTree.cellCount(tree))
+        followSources(before)
+        pauseHiddenSources()
+        if hadSource {
+            showToast("有 \(SlotRules.hiddenCount(slots, cellCount: visibleCount)) 個來源暫時隱藏")
+        }
+        scheduleSave()
+    }
+
+    /// 「刪除這個版型」：先跳出確認視窗。
+    func requestDeleteLayout() {
+        if editingCustom != nil {
+            confirmDeleteLayout = true
+        }
+    }
+
+    /// 確認刪除：換回預設版型 `2×2`，離開編輯模式。
+    func deleteLayout() {
+        confirmDeleteLayout = false
+        guard let custom = editingCustom else { return }
+        finishEditLayout()
+        customLayouts.removeAll { $0.id == custom.id }
+        layout = .default
+        pauseHiddenSources()
+        if let activeCell, !isVisible(activeCell) {
+            self.activeCell = nil
+        }
+        let hidden = SlotRules.hiddenCount(slots, cellCount: visibleCount)
+        showToast(hidden > 0 ? "已刪除「\(custom.label)」，有 \(hidden) 個來源暫時隱藏" : "已刪除「\(custom.label)」")
+        scheduleSave()
+    }
+
+    /// 拖曳自訂版型的分隔線（編輯模式內外都可以）。pos：在格子區域裡的位置（0–1）；length：這個方向的長度（pt）。
+    func moveTreeDivider(_ divider: TreeDivider, to pos: Double, length: Double) {
+        guard case let .custom(custom) = displayedLayout else { return }
+        updateCustomTree(custom.id, LayoutTree.moveDivider(custom.tree, divider, to: pos, containerLength: length))
+        scheduleSave()
+    }
+
+    /// 雙擊自訂版型的分隔線：這條邊界回到這一組平分的位置。
+    func resetTreeDivider(_ divider: TreeDivider, length: Double) {
+        guard case let .custom(custom) = displayedLayout else { return }
+        updateCustomTree(custom.id, LayoutTree.resetDivider(custom.tree, divider, containerLength: length))
+        scheduleSave()
+    }
+
+    private func updateCustomTree(_ id: String, _ tree: LayoutNode) {
+        guard let position = customLayouts.firstIndex(where: { $0.id == id }) else { return }
+        customLayouts[position].tree = tree
+    }
+
+    /// 切開、刪除格子後：最後點過的格子、小視窗連結的格子跟著它的影片走；連結的是空白格時清掉。
+    private func followSources(_ before: Slots) {
+        func follow(_ index: Int?) -> Int? {
+            guard let index, before.indices.contains(index), let id = before[index]?.id else { return nil }
+            return slots.firstIndex { $0?.id == id }
+        }
+        activeCell = follow(activeCell)
+        companionCell = follow(companionCell)
+        solo = follow(solo)
     }
 
     func moveDivider(layout: LayoutID, axis: TrackAxis, index: Int, to position: Double, min: Double) {
@@ -278,7 +467,7 @@ final class AppModel {
     }
 
     func isVisible(_ index: Int) -> Bool {
-        SlotRules.isVisible(index, layout: displayedLayout, solo: solo)
+        SlotRules.isVisible(index, cellCount: visibleCount, solo: solo)
     }
 
     // MARK: 單格全螢幕（R20、R129）
@@ -346,9 +535,9 @@ final class AppModel {
 
     // MARK: 拖曳換位（R125）
 
-    /// 可不可以換位：`1` 版型、小螢幕的暫時版型、單格全螢幕時不行。
+    /// 可不可以換位：只有一格、小螢幕的暫時版型、單格全螢幕、編輯版型時不行。
     var canSwap: Bool {
-        solo == nil && displayedLayout == layout && layout != .one
+        solo == nil && !editingLayout && displayedLayout.choice == layout && !isSingleCell
     }
 
     func setGrid(size: CGSize, stacked: Bool) {
@@ -370,7 +559,7 @@ final class AppModel {
         guard swapFrom != nil, gridSize.width > 0, gridSize.height > 0 else { return }
         let x = location.x / gridSize.width
         let y = location.y / gridSize.height
-        let rects = LayoutMath.cellRects(displayedLayout, ratios(for: displayedLayout), stacked: gridStacked)
+        let rects = cellRects(displayedLayout, stacked: gridStacked)
         let over = rects.firstIndex { x >= $0.x && x < $0.x + $0.w && y >= $0.y && y < $0.y + $0.h }
         if swapOver != over {
             swapOver = over
@@ -420,7 +609,7 @@ final class AppModel {
             releasePlayer(old.id)
         } else {
             // 已經有顯示中的來源有聲音時，新來源靜音（R7 AC1）
-            source.muted = AudioRules.initialMuted(slots, layout: displayedLayout)
+            source.muted = AudioRules.initialMuted(slots, cellCount: visibleCount)
         }
         slots = SlotRules.set(slots, index, source)
         scheduleSave()
@@ -646,6 +835,8 @@ final class AppModel {
         if companionOpen {
             closeCompanion()
         } else {
+            // 編輯版型中打開小視窗：先離開編輯模式（上下排時格子區域會縮小，切不開，R175）
+            finishEditLayout()
             listPanelOpen = false
             if companionSource == nil {
                 // 還沒點過 YouTube 的格子：先連結第一個顯示中的 YouTube 格子
@@ -690,7 +881,7 @@ final class AppModel {
 
     /// 在影片上往上滑（R164）：會上下排而且小視窗沒開時打開小視窗。
     func swipeUpCell() {
-        guard !companionOpen, companionStackAvailable else { return }
+        guard !companionOpen, companionStackAvailable, !editingLayout else { return }
         toggleCompanion()
     }
 
@@ -805,7 +996,7 @@ final class AppModel {
                 if let message = setSource(url, at: cell) {
                     showToast(message)
                 }
-            } else if let index = SlotRules.firstEmptyVisible(slots, layout: displayedLayout, solo: solo) {
+            } else if let index = SlotRules.firstEmptyVisible(slots, cellCount: visibleCount, solo: solo) {
                 if let message = setSource(url, at: index) {
                     showToast(message)
                 } else {
@@ -855,7 +1046,7 @@ final class AppModel {
 
     /// 點清單的一筆：放進第一個顯示中的空格；沒有空格時讓使用者選擇要取代哪一格（R21、R64）。
     func openFromList(_ url: String) {
-        if let index = SlotRules.firstEmptyVisible(slots, layout: displayedLayout, solo: solo) {
+        if let index = SlotRules.firstEmptyVisible(slots, cellCount: visibleCount, solo: solo) {
             if let message = setSource(url, at: index) {
                 showToast(message)
             } else {
@@ -874,7 +1065,7 @@ final class AppModel {
             return
         }
         exitSolo()
-        if let index = SlotRules.firstEmptyVisible(slots, layout: displayedLayout, solo: solo) {
+        if let index = SlotRules.firstEmptyVisible(slots, cellCount: visibleCount, solo: solo) {
             if let message = setSource(target, at: index) {
                 showToast(message)
             } else {
@@ -966,7 +1157,9 @@ final class AppModel {
             releasePlayer(source.id)
         }
         activeCell = nil
+        finishEditLayout()
         layout = settings.layout
+        customLayouts = settings.customLayouts
         ratios = settings.ratios
         masterBrightness = settings.brightness
         youtubeMethods = settings.youtubeMethods
@@ -1280,12 +1473,12 @@ final class AppModel {
 
     /// 工具列的全部播放／暫停：只要有任何一格在播放就全部暫停，否則全部播放（R8、R9）。
     var toggleAllAction: PlaybackRules.ToggleAction {
-        PlaybackRules.toggleAllAction(slots, layout: displayedLayout, statuses: statuses, solo: solo)
+        PlaybackRules.toggleAllAction(slots, cellCount: visibleCount, statuses: statuses, solo: solo)
     }
 
     func toggleAll() {
         let action = toggleAllAction
-        for index in PlaybackRules.controllableIndices(slots, layout: displayedLayout, statuses: statuses, solo: solo) {
+        for index in PlaybackRules.controllableIndices(slots, cellCount: visibleCount, statuses: statuses, solo: solo) {
             guard let source = slots[index], let player = players[source.id] else { continue }
             if action == .play {
                 player.play()
@@ -1511,7 +1704,10 @@ final class AppModel {
     func hideControls() {
         hideTask?.cancel()
         activeCell = nil
-        toolbarVisible = false
+        // 編輯版型中工具列一直顯示（R175）
+        if !editingLayout {
+            toolbarVisible = false
+        }
     }
 
     /// 使用者還在操作：重新計算自動隱藏的時間。
@@ -1534,7 +1730,8 @@ final class AppModel {
 
     private func restartHideTimer() {
         hideTask?.cancel()
-        guard !controlsHeld else { return }
+        // 編輯版型中工具列一直顯示（R175）；滑桿等彈出視窗的 holdControls 是開關，不和編輯共用
+        guard !controlsHeld, !editingLayout else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: AppModel.controlsTimeout)
             guard !Task.isCancelled else { return }
@@ -1582,6 +1779,7 @@ final class AppModel {
 
         var settings = baseSettings
         settings.layout = layout
+        settings.customLayouts = customLayouts
         settings.ratios = ratios
         settings.brightness = masterBrightness
         settings.youtubeMethods = youtubeMethods

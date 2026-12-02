@@ -16,7 +16,7 @@ struct RootView: View {
     /// 開啟 App 後已經判斷過要不要自動打開小視窗（R165），只判斷一次。
     @State private var launchCompanionChecked = false
 
-    /// iPhone（小螢幕）直向、畫面上只有一格（版型 `1` 或單格全螢幕）時打開小視窗：上面影片、下面小視窗（R162）。
+    /// iPhone（小螢幕）直向、畫面上只有一格（版型 `1`、只有一格的自訂版型（R175）或單格全螢幕）時打開小視窗：上面影片、下面小視窗（R162）。
     private var companionStacked: Bool {
         model.companionOpen && stackAvailable
     }
@@ -25,7 +25,7 @@ struct RootView: View {
     private var stackAvailable: Bool {
         let portraitPhone = screenSize.height > screenSize.width &&
             !ScreenRules.isLarge(width: screenSize.width, height: screenSize.height)
-        return portraitPhone && (model.solo != nil || model.displayedLayout == .one)
+        return portraitPhone && (model.solo != nil || model.isSingleCell)
     }
 
     /// 上下排時影片的高度：占滿寬度、16:9。
@@ -181,6 +181,18 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.2), value: model.companionOpen)
         .sheet(isPresented: Binding(get: { model.settingsOpen }, set: { model.settingsOpen = $0 })) {
             SettingsView()
+        }
+        // 刪除自訂版型的確認（R175）
+        .alert(
+            "要刪除「\(model.editingCustom?.label ?? "")」嗎？",
+            isPresented: Binding(get: { model.confirmDeleteLayout }, set: { model.confirmDeleteLayout = $0 })
+        ) {
+            Button("刪除", role: .destructive) {
+                model.deleteLayout()
+            }
+            Button("取消", role: .cancel) {
+                model.confirmDeleteLayout = false
+            }
         }
         .confirmationDialog(
             "沒有空格，要取代哪一格？",

@@ -102,8 +102,13 @@ public enum SlotRules {
     /// 是否為顯示中的格位。單格全螢幕時（solo 為放大的格位）只有那一格顯示中，
     /// 其他都視為隱藏的來源（R20 共用定義）。
     public static func isVisible(_ index: Int, layout: LayoutID, solo: Int? = nil) -> Bool {
+        isVisible(index, cellCount: layout.cellCount, solo: solo)
+    }
+
+    /// 同上，用版型的格數判斷（自訂版型用，R175）。
+    public static func isVisible(_ index: Int, cellCount: Int, solo: Int? = nil) -> Bool {
         if let solo { return index == solo }
-        return index < layout.cellCount
+        return index < cellCount
     }
 
     public static func set(_ slots: Slots, _ index: Int, _ source: CellSource?) -> Slots {
@@ -123,14 +128,22 @@ public enum SlotRules {
 
     /// 不在目前版型中、但有來源的格位數（R4 AC4）。
     public static func hiddenCount(_ slots: Slots, layout: LayoutID) -> Int {
+        hiddenCount(slots, cellCount: layout.cellCount)
+    }
+
+    public static func hiddenCount(_ slots: Slots, cellCount: Int) -> Int {
         slots.enumerated().filter { index, source in
-            source != nil && !isVisible(index, layout: layout)
+            source != nil && !isVisible(index, cellCount: cellCount)
         }.count
     }
 
     /// 第一個顯示中的空格（R21、R126）；沒有時回傳 nil。
     public static func firstEmptyVisible(_ slots: Slots, layout: LayoutID, solo: Int? = nil) -> Int? {
-        slots.indices.first { slots[$0] == nil && isVisible($0, layout: layout, solo: solo) }
+        firstEmptyVisible(slots, cellCount: layout.cellCount, solo: solo)
+    }
+
+    public static func firstEmptyVisible(_ slots: Slots, cellCount: Int, solo: Int? = nil) -> Int? {
+        slots.indices.first { slots[$0] == nil && isVisible($0, cellCount: cellCount, solo: solo) }
     }
 }
 
@@ -138,9 +151,13 @@ public enum SlotRules {
 public enum AudioRules {
     /// 新來源是否靜音：已經有顯示中的來源有聲音時就靜音（R7 AC1）。
     public static func initialMuted(_ slots: Slots, layout: LayoutID, solo: Int? = nil) -> Bool {
+        initialMuted(slots, cellCount: layout.cellCount, solo: solo)
+    }
+
+    public static func initialMuted(_ slots: Slots, cellCount: Int, solo: Int? = nil) -> Bool {
         slots.enumerated().contains { index, source in
             guard let source else { return false }
-            return SlotRules.isVisible(index, layout: layout, solo: solo) && source.isAudible
+            return SlotRules.isVisible(index, cellCount: cellCount, solo: solo) && source.isAudible
         }
     }
 

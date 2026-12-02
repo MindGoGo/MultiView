@@ -35,6 +35,52 @@ public enum LayoutID: String, CaseIterable, Sendable {
     }
 }
 
+/// 設定的版型：固定版型或自訂版型（R175）。設定檔裡是 `"2x2"` 或 `"custom:c1"`。
+public enum LayoutChoice: Equatable, Hashable, Sendable {
+    case preset(LayoutID)
+    case custom(String)
+
+    public static let `default`: LayoutChoice = .preset(.default)
+
+    public var raw: String {
+        switch self {
+        case let .preset(layout): return layout.rawValue
+        case let .custom(id): return LayoutTree.customPrefix + id
+        }
+    }
+
+    /// 自訂版型要在 customs 裡找得到，否則 nil。
+    public static func fromRaw(_ raw: String?, customs: [CustomLayout]) -> LayoutChoice? {
+        guard let raw else { return nil }
+        if raw.hasPrefix(LayoutTree.customPrefix) {
+            let id = String(raw.dropFirst(LayoutTree.customPrefix.count))
+            return customs.contains { $0.id == id } ? .custom(id) : nil
+        }
+        return LayoutID(rawValue: raw).map(LayoutChoice.preset)
+    }
+}
+
+/// 畫面上實際顯示的版型（R124、R175）。
+public enum DisplayedLayout: Equatable, Sendable {
+    case preset(LayoutID)
+    case custom(CustomLayout)
+
+    public var cellCount: Int {
+        switch self {
+        case let .preset(layout): return layout.cellCount
+        case let .custom(layout): return layout.cellCount
+        }
+    }
+
+    /// 對應的設定值（用來判斷有沒有被暫時換掉）。
+    public var choice: LayoutChoice {
+        switch self {
+        case let .preset(layout): return .preset(layout)
+        case let .custom(layout): return .custom(layout.id)
+        }
+    }
+}
+
 /// 各軌道（欄或列）的寬度比例，總和為 1。`1+3` 的 rows 是右欄內的三列。
 public struct Ratios: Equatable, Sendable {
     public var cols: [Double]
@@ -217,6 +263,33 @@ public enum ScreenRules {
     public static func displayedLayout(_ setting: LayoutID, isLarge: Bool) -> LayoutID {
         if isLarge || setting == .one || setting == .two { return setting }
         return .two
+    }
+
+    /// 小螢幕的自訂版型最多幾格（R175）。
+    public static let smallMaxCustomCells = 4
+
+    /// 自訂版型最多可以切幾格：大螢幕 9、小螢幕 4（R175）。
+    public static func maxCustomCells(isLarge: Bool) -> Int {
+        isLarge ? LayoutTree.maxCells : smallMaxCustomCells
+    }
+
+    /// 工具列列出的自訂版型：小螢幕不列出超過 4 格的（R175）。
+    public static func availableCustomLayouts(_ customs: [CustomLayout], isLarge: Bool) -> [CustomLayout] {
+        customs.filter { $0.cellCount <= maxCustomCells(isLarge: isLarge) }
+    }
+
+    /// 實際顯示的版型（R175）：自訂版型找不到時用預設版型；小螢幕時超過 4 格的自訂版型暫時用 `2` 顯示。
+    /// 固定版型照 `displayedLayout(_:isLarge:)` 的規則。
+    public static func displayedLayout(_ choice: LayoutChoice, customs: [CustomLayout], isLarge: Bool) -> DisplayedLayout {
+        switch choice {
+        case let .preset(layout):
+            return .preset(displayedLayout(layout, isLarge: isLarge))
+        case let .custom(id):
+            guard let custom = customs.first(where: { $0.id == id }) else {
+                return .preset(displayedLayout(.default, isLarge: isLarge))
+            }
+            return custom.cellCount <= maxCustomCells(isLarge: isLarge) ? .custom(custom) : .preset(.two)
+        }
     }
 
     /// 小螢幕的 `2` 版型：畫面比較高時上下排列，比較寬時左右排列。大螢幕一律左右排列。

@@ -621,7 +621,7 @@
   - AC4：往上滑影片或按工具列打開小視窗：影片從中間往上移，小視窗從下往上滑入。
 
 ### R175：自訂版型（iOS 0.0.42；和 Android 版 0.0.25 共用編號）
-- 狀態：需求｜規格｜**定版**｜實作｜測試｜Review｜完成
+- 狀態：需求｜規格｜定版｜**實作**｜測試｜Review｜完成
 - 背景：Android 版 0.0.25 先做，使用者實測切開、刪除都正常（2026-12-02）。使用者要求 iOS 版也加上，行為和 Android 相同。行為、驗收條件、設計原則都在 [android-custom-layouts.md](android-custom-layouts.md)，包含兩輪 review 之後的修正；這一節只寫 iOS 的做法與差異。
 - 描述（和 Android 相同的部分不重複）：
   - iPhone（小螢幕，寬或高小於 600pt）最多 4 格，iPad 9 格；最小格子 160×90pt；最多 5 個自訂版型；小螢幕不列出超過 4 格的版型，暫時用 `2` 顯示；轉向時照原樣顯示；只有一格的自訂版型等於版型 `1`（R162–R164 的上下排小視窗、往上滑打開、不顯示小喇叭）。
@@ -633,7 +633,7 @@
     - 編輯中工具列一直顯示：`companionStacked` 變成上下排時不收起工具列（打開小視窗會先離開編輯，這只是保險）。
   - 做法：
     - `MultiViewCore`：新增 `LayoutTree.swift`（照搬 Android 的 `LayoutTree.kt`：切割樹、分隔線、切開、刪除、影片跟著格子走、`presetToTree`、讀寫、`nextCustomId`）；`Layout.swift` 加 `LayoutChoice`、`DisplayedLayout`、`ScreenRules` 的自訂版型規則；`Slots.swift`、`Progress.swift` 加用格數判斷的版本；`Settings.swift` 的 `layout` 改成 `LayoutChoice`、加 `customLayouts`。
-    - App：`AppModel.swift`（狀態、編輯、切開、刪除、刪除版型、自訂版型的分隔線、`isSingleCell`、打開小視窗時離開編輯）、`Grid/GridView.swift`（依 `DisplayedLayout` 排格子與分隔線、編輯中蓋上按鈕、空白格換成黑色）、新檔 `Grid/LayoutEditOverlay.swift`、`Grid/ToolbarView.swift`（自訂版型的縮圖、鉛筆／完成／垃圾桶，編輯中不放隱藏工具列）、`Cell/CellView.swift`（編輯中只留影片與亮度）、`App/RootView.swift`（`isSingleCell`、刪除版型的確認視窗）。圖示用 SF Symbols（`square.split.2x1`、`square.split.1x2`、`trash`、`pencil`、`checkmark`）。
+    - App：`AppModel.swift`（狀態、編輯、切開、刪除、刪除版型、自訂版型的分隔線、`isSingleCell`、打開小視窗時離開編輯）、`Grid/GridView.swift`（依 `DisplayedLayout` 排格子與分隔線、編輯中蓋上按鈕、空白格換成黑色）、新檔 `Grid/LayoutEditOverlay.swift`、`Grid/ToolbarView.swift`（自訂版型的縮圖、鉛筆／完成／垃圾桶，編輯中不放隱藏工具列）、`Cell/CellView.swift`（編輯中只留影片與亮度）、`App/RootView.swift`（`isSingleCell`、刪除版型的確認視窗）。圖示用 SF Symbols（`rectangle.split.2x1`、`rectangle.split.1x2`、`trash`、`pencil`、`checkmark`）。
     - 單元測試：`MultiViewCoreTests/LayoutTreeTests.swift`（照搬 Android 的 `LayoutTreeTest.kt`）；`SettingsTests`、`FileStoreTests` 跟著 `layout` 的型別調整。
     - 版本 0.0.42；`ios/release-notes.txt`。手動驗收：`tests/manual/ios-app.md` 新增一組（照 Android 的 P 組，去掉返回鍵，加上 iPad 的分割畫面）。
 - 驗收條件：同 [android-custom-layouts.md](android-custom-layouts.md) 的 AC1–AC11、AC13、AC14（AC12 不適用），iPhone 對應「手機」、iPad 對應「平板」。另外：

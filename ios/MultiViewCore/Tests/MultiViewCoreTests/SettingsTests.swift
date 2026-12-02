@@ -13,7 +13,7 @@ final class SettingsTests: XCTestCase {
 
     func testDefaults() {
         let settings = Settings()
-        XCTAssertEqual(settings.layout, .grid2)
+        XCTAssertEqual(settings.layout, .preset(.grid2))
         XCTAssertEqual(settings.slots.count, 9)
         XCTAssertTrue(settings.slots.allSatisfy { $0 == nil })
         XCTAssertEqual(settings.brightness, 100)
@@ -25,7 +25,7 @@ final class SettingsTests: XCTestCase {
 
     func testRoundTrip() {
         var settings = Settings()
-        settings.layout = .grid3
+        settings.layout = .preset(.grid3)
         settings.ratios = [.two: Ratios(cols: [0.7, 0.3], rows: [1])]
         settings.slots[0] = SavedSource(url: yt, muted: false, volume: 40)
         settings.slots[4] = SavedSource(
@@ -79,7 +79,7 @@ final class SettingsTests: XCTestCase {
         let result = SettingsCodec.parse(text)
         XCTAssertFalse(result.corrupt)
         let settings = result.settings
-        XCTAssertEqual(settings.layout, .grid2)
+        XCTAssertEqual(settings.layout, .preset(.grid2))
         XCTAssertEqual(settings.ratios, [.grid2: Ratios(cols: [0.6, 0.4], rows: [0.5, 0.5])])
         XCTAssertNil(settings.slots[0]) // 不支援的網址
         // 桌面版音量可以到 200，iOS 版最高 100（R128、R144）
@@ -94,7 +94,7 @@ final class SettingsTests: XCTestCase {
         let truncated = view(slots: many)
         XCTAssertEqual(truncated.slots.count, 9)
         XCTAssertTrue(truncated.slots.allSatisfy { $0?.url == yt })
-        XCTAssertEqual(SettingsCodec.normalizeView(nil).layout, .grid2)
+        XCTAssertEqual(SettingsCodec.normalizeView(nil).layout, .preset(.grid2))
     }
 
     func testFirstVersionSettingsFile() {
@@ -110,7 +110,7 @@ final class SettingsTests: XCTestCase {
         """
         let result = SettingsCodec.parse(text)
         XCTAssertFalse(result.corrupt)
-        XCTAssertEqual(result.settings.layout, .grid2)
+        XCTAssertEqual(result.settings.layout, .preset(.grid2))
         XCTAssertEqual(result.settings.slots[0], SavedSource(
             url: yt, muted: false, volume: 40, adblock: true, quality: .auto, captions: nil, audioLang: nil,
             brightness: 100, youtubeWeb: false, position: nil, backURL: nil, pageAdblock: true

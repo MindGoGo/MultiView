@@ -29,7 +29,7 @@ final class FileStoreTests: XCTestCase {
 
     func testSettingsRoundTrip() throws {
         var settings = Settings()
-        settings.layout = .onePlusThree
+        settings.layout = .preset(.onePlusThree)
         settings.slots[0] = SavedSource(url: "https://youtu.be/jfKfPfyJRdk", volume: 40)
         try FileStore.saveSettings(settings, to: settingsFile)
         XCTAssertEqual(FileStore.loadSettings(at: settingsFile), settings)

@@ -160,9 +160,16 @@ public enum PlaybackRules {
     public static func controllableIndices(
         _ slots: Slots, layout: LayoutID, statuses: [Int: PlayStatus], solo: Int? = nil
     ) -> [Int] {
+        controllableIndices(slots, cellCount: layout.cellCount, statuses: statuses, solo: solo)
+    }
+
+    /// 同上，用版型的格數判斷（自訂版型用，R175）。
+    public static func controllableIndices(
+        _ slots: Slots, cellCount: Int, statuses: [Int: PlayStatus], solo: Int? = nil
+    ) -> [Int] {
         slots.indices.filter { index in
             guard let source = slots[index] else { return false }
-            return SlotRules.isVisible(index, layout: layout, solo: solo) && statuses[source.id] != .error
+            return SlotRules.isVisible(index, cellCount: cellCount, solo: solo) && statuses[source.id] != .error
         }
     }
 
@@ -170,7 +177,13 @@ public enum PlaybackRules {
     public static func toggleAllAction(
         _ slots: Slots, layout: LayoutID, statuses: [Int: PlayStatus], solo: Int? = nil
     ) -> ToggleAction {
-        let anyPlaying = controllableIndices(slots, layout: layout, statuses: statuses, solo: solo).contains { index in
+        toggleAllAction(slots, cellCount: layout.cellCount, statuses: statuses, solo: solo)
+    }
+
+    public static func toggleAllAction(
+        _ slots: Slots, cellCount: Int, statuses: [Int: PlayStatus], solo: Int? = nil
+    ) -> ToggleAction {
+        let anyPlaying = controllableIndices(slots, cellCount: cellCount, statuses: statuses, solo: solo).contains { index in
             guard let source = slots[index] else { return false }
             return statuses[source.id] == .playing
         }

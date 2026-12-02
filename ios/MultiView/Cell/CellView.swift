@@ -15,8 +15,8 @@ struct CellView: View {
     @State private var skipHint: String?
     @State private var skipHintTask: Task<Void, Never>?
 
-    /// 工具列的高度（按鈕 44pt 加上下留白）。
-    private static let toolbarHeight: CGFloat = 56
+    /// 工具列的高度（按鈕 44pt 加上下留白）。編輯版型的按鈕也用它避開工具列（R175）。
+    static let toolbarHeight: CGFloat = 56
     /// 兩指張開、捏合超過這個比例才進入、離開單格全螢幕（R129）。
     private static let enterSoloScale: CGFloat = 1.25
     private static let exitSoloScale: CGFloat = 0.8
@@ -34,6 +34,8 @@ struct CellView: View {
         let active = model.activeCell == index
         // 整頁模式：手指操作直接交給網頁（R127）
         let interactive = model.isInteractive(source)
+        // 編輯自訂版型中（R175）：影片照常播放，格子的其他操作都不出現（由 LayoutEditOverlay 蓋住）
+        let editing = model.editingLayout && model.solo == nil
 
         ZStack {
             PlayerHostView(player: player)
@@ -43,11 +45,13 @@ struct CellView: View {
                 .opacity(Brightness.dimOpacity(cell: source.brightness, master: model.masterBrightness))
                 .allowsHitTesting(false)
 
-            if !interactive {
+            if !interactive, !editing {
                 touchLayer
             }
 
-            statusOverlay(status: status, interactive: interactive, active: active, resolving: player.isResolving)
+            if !editing {
+                statusOverlay(status: status, interactive: interactive, active: active, resolving: player.isResolving)
+            }
 
             if let skipHint {
                 Text(skipHint)
@@ -60,7 +64,9 @@ struct CellView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            if model.toolbarVisible || active {
+            if editing {
+                // 編輯中不顯示喇叭與小喇叭
+            } else if model.toolbarVisible || active {
                 // 工具列顯示時，每一格左上角都有喇叭按鈕：只切換這一格的聲音，
                 // 不像點格子那樣把其他格子靜音，用來讓多格同時出聲（R128）。
                 // 操作列顯示時也有（R166：操作列不再有喇叭按鈕，上下排時也沒有工具列）
@@ -90,8 +96,8 @@ struct CellView: View {
                 }
                 .padding(.top, topPadding)
                 .padding(.leading, insets.leading)
-            } else if source.isAudible, model.solo == nil, model.displayedLayout != .one {
-                // 有聲音的格子一直顯示小喇叭（R7 AC5）。畫面上只有一格（版型 `1`、單格全螢幕）時不顯示（R162）
+            } else if source.isAudible, model.solo == nil, !model.isSingleCell {
+                // 有聲音的格子一直顯示小喇叭（R7 AC5）。畫面上只有一格（版型 `1`、只有一格的自訂版型、單格全螢幕）時不顯示（R162、R175）
                 Image(systemName: "speaker.wave.2.fill")
                     .font(.caption)
                     .padding(6)
@@ -116,7 +122,9 @@ struct CellView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if active {
+            if editing {
+                // 編輯中不顯示操作列與小把手
+            } else if active {
                 // 浮在影片上的按鈕（R166）
                 ControlsBar(index: index, source: source, supportsVolume: player.supportsVolume, insets: insets, topPadding: topPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

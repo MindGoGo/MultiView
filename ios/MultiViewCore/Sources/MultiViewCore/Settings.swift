@@ -88,7 +88,10 @@ public struct ListTab: Equatable, Sendable {
 }
 
 public struct Settings: Equatable, Sendable {
-    public var layout: LayoutID
+    /// 設定的版型：固定版型或自訂版型（R175）。
+    public var layout: LayoutChoice
+    /// 自訂版型（R175，格式同桌面版 R170），最多 5 個。
+    public var customLayouts: [CustomLayout]
     /// 每種版型各自的分隔線比例；沒有的版型用平均分配。
     public var ratios: [LayoutID: Ratios]
     /// 固定 9 個格位。
@@ -104,7 +107,8 @@ public struct Settings: Equatable, Sendable {
     public var sponsorBlock: SponsorBlockSettings
 
     public init(
-        layout: LayoutID = .default,
+        layout: LayoutChoice = .default,
+        customLayouts: [CustomLayout] = [],
         ratios: [LayoutID: Ratios] = [:],
         slots: [SavedSource?] = Array(repeating: nil, count: SlotRules.count),
         brightness: Int = Brightness.default,
@@ -115,6 +119,7 @@ public struct Settings: Equatable, Sendable {
         sponsorBlock: SponsorBlockSettings = SponsorBlockSettings()
     ) {
         self.layout = layout
+        self.customLayouts = customLayouts
         self.ratios = ratios
         self.slots = slots
         self.brightness = brightness
@@ -152,8 +157,11 @@ public enum SettingsCodec {
     /// 只接受合法的版型、比例與來源；其餘換成預設值。
     static func normalizeView(_ raw: Any?) -> Settings {
         let object = JSON.object(raw) ?? [:]
+        let customLayouts = LayoutTree.normalizeCustomLayouts(object["customLayouts"])
         return Settings(
-            layout: JSON.string(object["layout"]).flatMap(LayoutID.init(rawValue:)) ?? .default,
+            // 指向不存在的自訂版型時用預設版型（R175）
+            layout: LayoutChoice.fromRaw(JSON.string(object["layout"]), customs: customLayouts) ?? .default,
+            customLayouts: customLayouts,
             ratios: normalizeRatios(object["ratios"]),
             slots: normalizeSlots(object["slots"]),
             brightness: Brightness.normalize(object["brightness"]),
@@ -177,7 +185,8 @@ public enum SettingsCodec {
         }
         let object: [String: Any] = [
             "version": version,
-            "layout": settings.layout.rawValue,
+            "layout": settings.layout.raw,
+            "customLayouts": LayoutTree.encodeCustomLayouts(settings.customLayouts),
             "ratios": ratios,
             "slots": slots,
             "brightness": settings.brightness,
