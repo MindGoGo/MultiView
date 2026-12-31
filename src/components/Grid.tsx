@@ -63,6 +63,8 @@ interface Props {
   onYouTubeVideo(id: number, url: string, from: string): void
   /** 回到 YouTube 頁面（R63） */
   onBack(index: number): void
+  /** 回到網頁模式的分頁（R184） */
+  onReturnToWeb(index: number): void
   /** 「YouTube ▾」選單（R66） */
   onYouTubeMenu(index: number, key: string): void
   /** 快轉、倒轉（R51） */
@@ -297,6 +299,7 @@ export function Grid(props: Props) {
             onRetry={props.onRetry}
             onReload={props.onReload}
             onBack={props.onBack}
+            onReturnToWeb={props.onReturnToWeb}
             onYouTubeMenu={props.onYouTubeMenu}
             onSkip={props.onSkip}
             skipNotice={source ? (props.skipNotices[source.id] ?? null) : null}

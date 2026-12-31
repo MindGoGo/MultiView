@@ -268,6 +268,12 @@ export const ForwardIcon = () => (
     <path d="M6.5 3.5 11 8l-4.5 4.5" />
   </Icon>
 )
+/** 從格子回到網頁（R184） */
+export const ReturnToWebIcon = () => (
+  <Icon>
+    <path d="M2 4.8h12M2.8 2.5h10.4a.8.8 0 0 1 .8.8v9.4a.8.8 0 0 1-.8.8H2.8a.8.8 0 0 1-.8-.8V3.3a.8.8 0 0 1 .8-.8zM10.5 9.2h-5m2-2-2 2 2 2" />
+  </Icon>
+)
 export const HomeIcon = () => (
   <Icon>
     <path d="M2.5 7.5 8 2.8l5.5 4.7M4 6.5v6.7h8V6.5" />

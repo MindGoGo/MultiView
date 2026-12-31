@@ -8,6 +8,8 @@ export interface BrowseTab {
   /** 目前的網址；重開程式後還原用 */
   url: string
   title: string
+  /** 載入後從這個秒數播放影片（R184）；不保存 */
+  start?: number
 }
 
 export interface BrowseTabs {
@@ -29,10 +31,10 @@ const createTab = (url: string, title = ''): BrowseTab => ({ id: ++lastId, url, 
 export function openTab(
   s: BrowseTabs,
   url: string,
-  { after, background = false }: { after?: number; background?: boolean } = {}
+  { after, background = false, start }: { after?: number; background?: boolean; start?: number } = {}
 ): BrowseTabs | null {
   if (s.tabs.length >= MAX_TABS) return null
-  const tab = createTab(url)
+  const tab = { ...createTab(url), start }
   const at = s.tabs.findIndex((t) => t.id === after)
   const tabs = [...s.tabs]
   tabs.splice(at < 0 ? tabs.length : at + 1, 0, tab)

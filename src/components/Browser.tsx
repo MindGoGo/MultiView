@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { WinState } from '../../electron/preload'
 import { HOME_URL, resolveAddress } from '../lib/addressBar'
 import { closeTab, cycleTab, MAX_TABS, openTab, updateTab, type BrowseTabs } from '../lib/browseTabs'
-import { youtubeVideoId } from '../lib/links'
-import { resumePosition } from '../lib/progress'
+import { youtubePageUrl, youtubeVideoId } from '../lib/links'
+import type { Progress } from '../lib/progress'
+import { samePage, type ResumePoint, type WebOrigin } from '../lib/webOrigin'
 import { siteOf } from '../lib/tracking'
 import type { BrowseAction } from '../lib/shortcuts'
 import { BrowserTab, type TabHandle, type TabState } from './BrowserTab'
@@ -23,15 +24,23 @@ import {
   ShieldIcon
 } from './icons'
 
+/** 從格子回到網頁（R184）；n 改變時執行一次 */
+export interface WebReturn {
+  n: number
+  origin: WebOrigin
+  at: ResumePoint
+}
+
 interface Props {
+  returnTo: WebReturn | null
   /** 正在網頁模式；false 時保留網頁但不顯示 */
   shown: boolean
   win: WinState
   state: BrowseTabs
   onState(fn: (s: BrowseTabs) => BrowseTabs): void
   onCells(): void
-  /** 用格子開啟；position 是要接續的秒數，null 時從頭（直播從最新） */
-  onOpenInCell(url: string, position: number | null): void
+  /** 用格子開啟；progress 是網頁上的進度，從連結開啟時為 null */
+  onOpenInCell(url: string, progress: Progress | null, web: WebOrigin): void
   shieldOff: string[]
   /** 關閉或恢復一個網站的阻擋；套用後才完成 */
   onShield(site: string): Promise<void>
@@ -96,7 +105,7 @@ export function Browser(props: Props) {
     addressRef.current?.focus()
     addressRef.current?.select()
   }
-  const add = (url: string, opts?: { after?: number; background?: boolean }) => {
+  const add = (url: string, opts?: { after?: number; background?: boolean; start?: number }) => {
     if (stateRef.current.tabs.length >= MAX_TABS) {
       props.onToast(`分頁最多 ${MAX_TABS} 個，請先關閉一些`)
       return
@@ -115,8 +124,7 @@ export function Browser(props: Props) {
   }
   const openInCell = () => {
     const h = active()
-    const p = h?.getProgress() ?? null
-    props.onOpenInCell(tab.url, resumePosition(p))
+    props.onOpenInCell(tab.url, h?.getProgress() ?? null, { tab: tab.id, page: tab.url, onPage: true })
   }
   const toggleShield = () => {
     if (site) void props.onShield(site).then(() => active()?.reload())
@@ -136,14 +144,35 @@ export function Browser(props: Props) {
       window.multiview.onBrowse((e) => {
         if (e.type === 'key') {
           if (!latest.current.shortcutsOff) latest.current.run(e.action)
-        } else if (e.type === 'cell') latest.current.onOpenInCell(e.url, null)
-        else {
+        } else {
           const opener = [...handles.current].find(([, h]) => h.webContentsId() === e.opener)?.[0]
-          latest.current.add(e.url, { after: opener, background: e.background })
+          if (e.type === 'cell') {
+            const { tabs, active: current } = stateRef.current
+            const from = tabs.find((t) => t.id === (opener ?? current)) ?? tabs[0]
+            latest.current.onOpenInCell(e.url, null, { tab: from.id, page: from.url, onPage: false })
+          } else latest.current.add(e.url, { after: opener, background: e.background })
         }
       }),
     []
   )
+
+  // 從格子回到網頁（R184）：分頁還在同一頁就切過去接續播放，否則用新分頁開啟。
+  // 這個 effect 在各分頁解除暫停（BrowserTab 的 held）之後才執行
+  const returnTo = props.returnTo
+  useEffect(() => {
+    if (!returnTo) return
+    const { origin, at } = returnTo
+    const from = stateRef.current.tabs.find((t) => t.id === origin.tab)
+    if (from && samePage(from.url, origin.page)) {
+      props.onState((s) => ({ ...s, active: from.id }))
+      if (origin.onPage) handles.current.get(from.id)?.resume(at)
+      return
+    }
+    const video = origin.onPage ? youtubeVideoId(origin.page) : null
+    if (video) add(youtubePageUrl(video, at.seconds ?? 0), { after: from?.id })
+    else add(origin.page, { after: from?.id, start: origin.onPage ? (at.seconds ?? undefined) : undefined })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [returnTo?.n])
 
   const submit = () => {
     const url = resolveAddress(draft ?? tab.url)
@@ -279,6 +308,7 @@ export function Browser(props: Props) {
                 else handles.current.delete(t.id)
               }}
               url={t.url}
+              start={t.start}
               shown={shown && t.id === tab.id}
               held={!shown}
               onFullscreen={(on, crashed) => {

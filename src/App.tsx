@@ -32,7 +32,8 @@ import { focusAudio, initialMuted, muteAll, setVolume, toggleMute } from './lib/
 import { controllableIndices, isPlayingStatus, toggleAllAction } from './lib/playback'
 import { shortcutFor, isRepeatableKey } from './lib/shortcuts'
 import type { AppMode, ViewSettings } from './lib/settings'
-import { Browser } from './components/Browser'
+import { Browser, type WebReturn } from './components/Browser'
+import { resumePoint, type WebOrigin } from './lib/webOrigin'
 import { restoreTabs, saveTabs } from './lib/browseTabs'
 import type { NavState, PlayerHandle, PlayStatus } from './players/types'
 import type { WebMode } from './players/webTypes'
@@ -62,8 +63,8 @@ import {
   type TreeDivider
 } from './lib/layoutTree'
 import { NOTICE_MS, type SkipAction } from './lib/sponsorBlock'
-import { canonicalYouTubeUrl, cellUrl, classifyLink, youtubePageUrl } from './lib/links'
-import { skipTarget, resumePosition } from './lib/progress'
+import { canonicalYouTubeUrl, cellUrl, classifyLink, youtubePageUrl, youtubeVideoId } from './lib/links'
+import { skipTarget, resumePosition, type Progress } from './lib/progress'
 import {
   addChannel,
   addChannels,
@@ -442,7 +443,9 @@ export default function App({ initial }: { initial: ViewSettings }) {
   }, [])
 
   /** 這一格放入新的網址時的來源（更換網址的規則，R2 AC8）；背景的來源頁面關閉（R63） */
-  const sourceFor = (index: number, text: string, resume: number | null = null): Source | null => {
+  /** 從網頁模式開啟時帶著網頁上的時間與來源分頁（R179、R184） */
+  type FromWeb = { resume: number | null; web: WebOrigin }
+  const sourceFor = (index: number, text: string, from?: FromWeb): Source | null => {
     const parsed = parseSource(text)
     if (!parsed) return null
     const existing = slots[index]
@@ -468,11 +471,12 @@ export default function App({ initial }: { initial: ViewSettings }) {
         // 新的網址先用一般的判斷（R48 AC6）
         youtubeWeb: false,
         // 新的影片從頭開始（R55 AC7）；從網頁模式開啟時接續網頁上的時間（R179）
-        resume
+        resume: from?.resume ?? null,
+        web: from?.web
     }
   }
-  const onSubmitUrl = (index: number, text: string, resume: number | null = null): string | null => {
-    const next = sourceFor(index, text, resume)
+  const onSubmitUrl = (index: number, text: string, from?: FromWeb): string | null => {
+    const next = sourceFor(index, text, from)
     if (!next) return '不支援的網址'
     setSlots(setSlot(slots, index, next))
     return null
@@ -627,19 +631,19 @@ export default function App({ initial }: { initial: ViewSettings }) {
     showToast(`已匯入 ${r.added} 個頻道（略過 ${r.skipped} 個已訂閱）`)
   }
   /** 放進格子：空格就放入，有影片就更換網址（保留靜音和音量） */
-  const putItem = (index: number, item: ListItem, resume: number | null = null) => {
-    const err = onSubmitUrl(index, item.url, resume)
+  const putItem = (index: number, item: ListItem, from?: FromWeb) => {
+    const err = onSubmitUrl(index, item.url, from)
     if (err) showToast(LIST_ERROR.unsupported)
   }
   // 點一下：放進第一個顯示中的空格（R21）
   // 點一下：放進第一個顯示中的空格（R21）；沒有空格時，單格顯示直接取代那一格，其他情況選擇要取代的格子（R64）
-  const [picking, setPicking] = useState<{ item: ListItem; cells: PickerCell[]; resume: number | null } | null>(null)
+  const [picking, setPicking] = useState<{ item: ListItem; cells: PickerCell[]; from?: FromWeb } | null>(null)
   /** 回傳是否跳出選擇要取代的格子 */
-  const onPickItem = (item: ListItem, resume: number | null = null): boolean => {
+  const onPickItem = (item: ListItem, from?: FromWeb): boolean => {
     const visible = slots.map((_, i) => i).filter((i) => isVisible(i, shape, soloIndex))
     const empty = visible.find((i) => slots[i] === null)
-    if (empty !== undefined) putItem(empty, item, resume)
-    else if (visible.length === 1) putItem(visible[0], item, resume)
+    if (empty !== undefined) putItem(empty, item, from)
+    else if (visible.length === 1) putItem(visible[0], item, from)
     else {
       const cells: PickerCell[] = []
       for (const el of document.querySelectorAll<HTMLElement>('.cell[data-index]')) {
@@ -648,7 +652,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         if (!s || !visible.includes(index)) continue
         cells.push({ index, rect: el.getBoundingClientRect(), name: players.current.get(s.id)?.getTitle() ?? defaultName(s.url) })
       }
-      setPicking({ item, cells, resume })
+      setPicking({ item, cells, from })
       return true
     }
     return false
@@ -766,13 +770,14 @@ export default function App({ initial }: { initial: ViewSettings }) {
   // ---- 切換格子與網頁（R177） ----
   /** 切到網頁時正在播放的格子，切回來時恢復 */
   const playingCells = useRef<number[]>([])
-  const showWeb = () => {
+  /** except：不用恢復播放的格子（影片已經回到網頁，R184） */
+  const showWeb = (except?: number) => {
     if (mode === 'web') return
     // 還在載入、但準備要播放的也算
     const isPlaying = (s: Source) =>
       statuses[s.id] === 'playing' || (statuses[s.id] === 'loading' && intents.current.get(s.id, s.autoplay, Date.now()))
     playingCells.current = slots.flatMap((s, i) =>
-      s && ((isVisible(i, shape, soloIndex) && isPlaying(s)) || solo?.resume.includes(s.id)) ? [s.id] : []
+      s && s.id !== except && ((isVisible(i, shape, soloIndex) && isPlaying(s)) || solo?.resume.includes(s.id)) ? [s.id] : []
     )
     // 離開單格全螢幕，但不恢復其他格子的播放（切回格子時才恢復）
     if (solo && !solo.wasFullscreen) window.multiview.exitFullscreen()
@@ -793,11 +798,43 @@ export default function App({ initial }: { initial: ViewSettings }) {
     playingCells.current = []
   }
   /** 網頁模式的「用格子開啟」（R179） */
-  const openInCell = (url: string, position: number | null) => {
+  const openInCell = (url: string, progress: Progress | null, web: WebOrigin) => {
     const target = cellUrl(url)
     if (!target) return showToast(LIST_ERROR.unsupported)
     showCells()
-    onPickItem({ url: target, name: '', time: 0 }, position)
+    // 這個分頁的影片已經在某一格：回到那一格接續時間（R184 AC-9）
+    const index = web.onPage
+      ? slots.findIndex((s, i) => s?.web?.onPage && s.web.tab === web.tab && cellUrl(s.url) === target && isVisible(i, shape))
+      : -1
+    const s = slots[index]
+    const player = s && players.current.get(s.id)
+    const inCell = player?.getProgress()
+    if (s && player && inCell && statuses[s.id] !== 'error') {
+      const at = resumePoint(progress)
+      if (at.live) player.seek(inCell.end)
+      else if (at.seconds !== null) player.seek(at.seconds)
+      player.play()
+      intents.current.set(s.id, true)
+      return
+    }
+    const from = { resume: resumePosition(progress), web }
+    // 那一格壞掉或還沒載入：在同一格重新載入
+    if (s) onSubmitUrl(index, target, from)
+    else onPickItem({ url: target, name: '', time: 0 }, from)
+  }
+  /** 從格子回到原本的網頁（R184）：網頁接續格子目前的時間，格子留著並暫停 */
+  const [webReturn, setWebReturn] = useState<WebReturn | null>(null)
+  const onReturnToWeb = (index: number) => {
+    const s = slots[index]
+    if (!s?.web) return
+    // YouTube 網頁模式中在網頁裡換了別的影片：時間不適用
+    const moved = s.youtubePage && pageVideoId(s) !== youtubeVideoId(s.url)
+    const saved = s.id in positions ? positions[s.id] : s.resume
+    const at = moved ? resumePoint(null) : resumePoint(players.current.get(s.id)?.getProgress() ?? null, saved)
+    const origin = s.web
+    showWeb(s.id)
+    intents.current.set(s.id, false)
+    setWebReturn((prev) => ({ n: (prev?.n ?? 0) + 1, origin, at }))
   }
 
   // 錯誤畫面的「重新載入」：換新的 id 重新載入時，觀看進度跟著帶過去（R55）
@@ -1122,8 +1159,10 @@ export default function App({ initial }: { initial: ViewSettings }) {
         // 目前操作的格子是從 YouTube 網站開啟的影片時才作用（R63 AC8）
         const index = soloIndex ?? cellAtPointer()
         const s = index !== null ? slots[index] : null
-        if (index === null || !s || !(s.back || s.backUrl)) return false
-        onBack(index)
+        if (index === null || !s) return false
+        if (s.web) onReturnToWeb(index)
+        else if (s.back || s.backUrl) onBack(index)
+        else return false
         break
       }
       case 'skip': {
@@ -1279,6 +1318,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         onUseYoutubeWeb={onUseYoutubeWeb}
         onYouTubeVideo={onYouTubeVideo}
         onBack={onBack}
+        onReturnToWeb={onReturnToWeb}
         onYouTubeMenu={onYouTubeMenu}
         onDividerDrag={onDividerDrag}
         onDividerReset={onDividerReset}
@@ -1339,6 +1379,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
           state={browseTabs}
           onState={setBrowseTabs}
           onCells={showCells}
+          returnTo={webReturn}
           onOpenInCell={openInCell}
           shieldOff={shieldOff}
           onShield={onShield}
@@ -1349,7 +1390,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         />
       )}
       {mode === 'cells' && <Toolbar
-        onWebMode={showWeb}
+        onWebMode={() => showWeb()}
         visible={toolbarVisible || toast !== null || listOpen || toolbarPopup || settingsOpen || editing}
         win={win}
         solo={solo !== null}
@@ -1417,7 +1458,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         <CellPicker
           cells={picking.cells}
           onChoose={(index) => {
-            putItem(index, picking.item, picking.resume)
+            putItem(index, picking.item, picking.from)
             setPicking(null)
           }}
           onCancel={cancelPicking}
