@@ -1,5 +1,6 @@
 import type { WinState } from '../../electron/preload'
 import { useState } from 'react'
+import type { AppMode } from '../lib/settings'
 import { LAYOUT_IDS, LAYOUT_LABELS, type LayoutKey } from '../lib/layout'
 import { CUSTOM_PREFIX, customLabel, type CustomLayout } from '../lib/layoutTree'
 import { BRIGHTNESS_DEFAULT, BRIGHTNESS_MAX, BRIGHTNESS_MIN, BRIGHTNESS_STEP } from '../lib/brightness'
@@ -22,7 +23,29 @@ import {
   YouTubeLogo
 } from './icons'
 
+/** 切換格子與網頁（R177）；兩種畫面的工具列最左邊都有 */
+export function ModeSwitch({ mode, onMode }: { mode: AppMode; onMode(): void }) {
+  const button = (key: AppMode, label: string) => (
+    <button
+      className={`seg-btn seg-text ${mode === key ? 'active' : ''}`}
+      aria-pressed={mode === key}
+      title={key === 'web' ? '網頁：直接瀏覽網頁' : '格子：分割播放影片'}
+      onClick={() => mode !== key && onMode()}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <div className="seg" role="group" aria-label="畫面">
+      {button('cells', '格子')}
+      {button('web', '網頁')}
+    </div>
+  )
+}
+
 interface Props {
+  /** 切到網頁模式（R177） */
+  onWebMode(): void
   visible: boolean
   win: WinState
   layout: LayoutKey
@@ -76,6 +99,7 @@ export function Toolbar(props: Props) {
   const fullscreen = win.fullscreen || props.solo
   return (
     <div className={`toolbar ${visible ? 'show' : ''}`}>
+      {!props.editing && <ModeSwitch mode="cells" onMode={props.onWebMode} />}
       <div className="seg" role="group" aria-label="版型">
         {LAYOUT_IDS.map((id) => (
           <button

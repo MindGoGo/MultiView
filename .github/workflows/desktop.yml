@@ -98,8 +98,8 @@ jobs:
           test -f "$ZIP"
           ls -lh "$SETUP" "$ZIP"
           # 內附的 yt-dlp 與廣告清單有放進去
-          FOUND="$(7z l "$ZIP" | tr -d '\r' | grep -cE 'resources[\\/](bin[\\/]yt-dlp\.exe|easylist\.txt|app\.asar)$' || true)"
-          if [ "$FOUND" != "3" ]; then echo "::error::zip 裡少了 yt-dlp.exe、easylist.txt 或 app.asar"; exit 1; fi
+          FOUND="$(7z l "$ZIP" | tr -d '\r' | grep -cE 'resources[\\/](bin[\\/]yt-dlp\.exe|easylist\.txt|easyprivacy\.txt|app\.asar)$' || true)"
+          if [ "$FOUND" != "4" ]; then echo "::error::zip 裡少了 yt-dlp.exe、easylist.txt、easyprivacy.txt 或 app.asar"; exit 1; fi
           echo "setup=$SETUP" >> "$GITHUB_OUTPUT"
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
 

@@ -32,6 +32,21 @@ export function guestKeyAction(key: string, mode: 'video' | 'page' | undefined):
   return shortcutFor(key) ? 'forward' : null
 }
 
+export type BrowseAction = 'new' | 'close' | 'next' | 'prev' | 'address' | 'reload' | 'back' | 'forward'
+
+/** 網頁模式的快捷鍵（R178 AC-3d）；不是時為 null */
+export function browseShortcut(e: { key: string; control: boolean; alt: boolean; shift: boolean }): BrowseAction | null {
+  const key = e.key.toLowerCase()
+  if (e.control && !e.alt) {
+    if (key === 'tab') return e.shift ? 'prev' : 'next'
+    // Ctrl+Shift+R 也當作重新整理，否則會觸發 Electron 預設選單，重新載入整個程式
+    if (e.shift) return key === 'r' ? 'reload' : null
+    return ({ t: 'new', w: 'close', l: 'address', r: 'reload' } as Record<string, BrowseAction>)[key] ?? null
+  }
+  if (e.alt && !e.control && !e.shift) return key === 'arrowleft' ? 'back' : key === 'arrowright' ? 'forward' : null
+  return key === 'f5' && !e.alt && !e.shift ? 'reload' : null
+}
+
 /** key 為 KeyboardEvent.key；不是快捷鍵時回傳 null。 */
 export function shortcutFor(key: string): ShortcutAction | null {
   if (key === ' ') return { type: 'toggleAll' }

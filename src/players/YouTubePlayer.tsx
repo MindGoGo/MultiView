@@ -96,7 +96,11 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
               if (m) p.mute()
               else p.unMute()
               if (wantPlay.current) p.playVideo()
-              else latest.current.onStatus('paused')
+              else {
+                // 就緒前已經改成暫停（例如切到網頁模式），但 autoplay 會自己開始播放
+                if (autoplay) p.pauseVideo()
+                latest.current.onStatus('paused')
+              }
               // 載入字幕模組才拿得到字幕軌，載入後在 onApiChange 套用選擇（R31）
               p.loadModule('captions')
             },

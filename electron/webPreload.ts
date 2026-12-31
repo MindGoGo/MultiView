@@ -179,6 +179,7 @@ function syncLeaf() {
 }
 
 function applyControl(v: HTMLVideoElement) {
+  if (state.observe) return
   v.volume = Math.min(Math.max(state.volume, 0), 100) / 100
   if (!state.muted) v.muted = false
   if (state.intent === 'pause') {
@@ -206,7 +207,12 @@ function watchVideo(v: HTMLVideoElement) {
   watched.add(v)
   for (const type of ['play', 'pause', 'playing', 'waiting', 'ended', 'emptied', 'loadedmetadata', 'seeked'])
     v.addEventListener(type, scheduleScan)
+  if (state.hold && !v.paused) v.pause()
   v.addEventListener('play', () => {
+    if (state.hold) {
+      v.pause()
+      return
+    }
     // 暫停中切到網頁：網站自己開始播放的當下就暫停，不等下一次回報（R75）
     if (state.pauseOnStart && !startPaused && (v === leafVideo || !leafVideo)) {
       startPaused = true
@@ -437,6 +443,21 @@ function seekLeaf(seconds: number) {
   else pathFrame(best)?.contentWindow?.postMessage({ [MARK]: 'seek', seconds }, '*')
 }
 
+/** 暫停這個框架和同網域子框架裡所有的影片（R177 AC-1c）；跨網域的子框架收到狀態後自己暫停 */
+function pauseAll(doc: Document = document) {
+  const targets: Target[] = []
+  collect(doc, targets)
+  for (const el of targets) {
+    if (isVideo(el)) {
+      watchVideo(el)
+      el.pause()
+    } else {
+      const inner = inlineDoc(el)
+      if (inner) pauseAll(inner)
+    }
+  }
+}
+
 function httpStatus(): number | null {
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   return nav?.responseStatus || null
@@ -487,6 +508,7 @@ function setState(next: WebState, nextOnPath: boolean) {
     applyStyles()
     syncLeaf()
     if (leafVideo) applyControl(leafVideo)
+    if (state.hold) pauseAll()
     broadcast()
     scheduleScan()
   }

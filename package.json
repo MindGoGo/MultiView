@@ -1,7 +1,7 @@
 {
   "name": "multiview",
   "productName": "MultiView",
-  "version": "0.9.7",
+  "version": "0.10.0",
   "description": "在一個視窗中分割顯示多個直播",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -57,6 +57,10 @@
       {
         "from": "resources/easylist.txt",
         "to": "easylist.txt"
+      },
+      {
+        "from": "resources/easyprivacy.txt",
+        "to": "easyprivacy.txt"
       },
       {
         "from": "vendor/yt-dlp.exe",

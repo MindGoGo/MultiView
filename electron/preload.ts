@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ViewSettings } from '../src/lib/settings'
+import type { AppMode, ViewSettings } from '../src/lib/settings'
+import type { BrowseAction } from '../src/lib/shortcuts'
 import type { WebMode } from '../src/players/webTypes'
 import type { Lists } from '../src/lib/lists'
 import type { FeedVideo } from '../src/lib/youtubeFeed'
@@ -18,6 +19,12 @@ export interface WinState {
   fullscreen: boolean
   alwaysOnTop: boolean
 }
+
+/** 主程序通知網頁模式的事件；opener 是發出的網頁（webContents id） */
+export type BrowseEvent =
+  | { type: 'key'; action: BrowseAction }
+  | { type: 'tab'; url: string; opener: number; background: boolean }
+  | { type: 'cell'; url: string }
 
 const api = {
   getView: (): Promise<ViewSettings> => ipcRenderer.invoke('settings:getView'),
@@ -113,8 +120,20 @@ const api = {
   /** 告知主程序網頁來源的顯示模式（R14） */
   setWebMode: (webContentsId: number, mode: WebMode) => ipcRenderer.send('web:mode', webContentsId, mode),
   /** 網頁載入使用者的網址前，設定這一格的廣告阻擋（R17） */
-  initWeb: (webContentsId: number, opts: { adblock: boolean }): Promise<void> =>
+  initWeb: (webContentsId: number, opts: { adblock: boolean; browse?: boolean }): Promise<void> =>
     ipcRenderer.invoke('web:init', webContentsId, opts),
+  /** 關閉阻擋的網站（R180）；套用後才完成，之後重新整理就生效 */
+  setShieldOff: (sites: string[]): Promise<void> => ipcRenderer.invoke('web:shieldOff', sites),
+  /** 網頁模式（R178、R179）：網頁裡的快捷鍵、要開新分頁、要用格子開啟的連結 */
+  onBrowse: (cb: (e: BrowseEvent) => void) => {
+    const listener = (_: unknown, e: BrowseEvent) => cb(e)
+    ipcRenderer.on('browse', listener)
+    return () => {
+      ipcRenderer.removeListener('browse', listener)
+    }
+  },
+  /** 告知主程序目前的畫面（R177）：網頁模式時才攔下它的快捷鍵 */
+  setAppMode: (mode: AppMode) => ipcRenderer.send('app:mode', mode),
   /** 最愛與歷史清單（R21） */
   getLists: (): Promise<Lists> => ipcRenderer.invoke('lists:get'),
   saveLists: (lists: Lists) => ipcRenderer.send('lists:save', lists),

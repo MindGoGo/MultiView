@@ -20,6 +20,22 @@ export function youtubePageUrl(videoId: string, seconds: number): string {
   return `${canonicalYouTubeUrl(videoId)}${t > 0 ? `&t=${t}s` : ''}`
 }
 
+/** YouTube 影片網址（包括 Shorts，R179）的影片代碼；不是影片時為 null */
+export function youtubeVideoId(url: string): string | null {
+  const parsed = parseSource(url)
+  if (parsed?.kind === 'youtube') return parsed.videoId
+  if (parsed?.kind !== 'web') return null
+  const u = new URL(parsed.url)
+  if (!/(^|\.)youtube\.com$/i.test(u.hostname)) return null
+  return /^\/shorts\/([\w-]{11})\/?$/.exec(u.pathname)?.[1] ?? null
+}
+
+/** 「用格子開啟」時放進格子的網址（R179）；不支援時為 null */
+export function cellUrl(url: string): string | null {
+  const id = youtubeVideoId(url)
+  return id ? canonicalYouTubeUrl(id) : parseSource(url) ? url : null
+}
+
 /**
  * 決定連結的處理方式。
  * @param direct 直接操作中的格子；沒有時為 null

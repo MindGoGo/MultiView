@@ -54,7 +54,7 @@ npm run dist       # 打包成安裝檔與免安裝 zip，輸出到 release/
 其他指令：
 
 - `npm run ytdlp`：下載打包用的 yt-dlp（以 SHA-256 檢查）。
-- `npm run adblock:update`：更新 `resources/easylist.txt`。
+- `npm run adblock:update`：更新 `resources/easylist.txt`、`resources/easyprivacy.txt`。
 
 ## 專案結構
 
@@ -78,7 +78,7 @@ npm run dist       # 打包成安裝檔與免安裝 zip，輸出到 release/
 | 元件 | 授權 |
 |---|---|
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp)（打包時內附） | Unlicense |
-| [EasyList](https://easylist.to/)（`resources/easylist.txt`） | GPLv3 或 CC BY-SA 3.0 |
+| [EasyList、EasyPrivacy](https://easylist.to/)（`resources/easylist.txt`、`resources/easyprivacy.txt`） | GPLv3 或 CC BY-SA 3.0 |
 | [@ghostery/adblocker](https://github.com/ghostery/adblocker) | MPL-2.0 |
 | [hls.js](https://github.com/video-dev/hls.js) | Apache-2.0 |
 | [SponsorBlock](https://sponsor.ajay.app/) 的片段資料（執行時向 API 取得） | CC BY-NC-SA 4.0 |
