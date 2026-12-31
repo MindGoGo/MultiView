@@ -28,6 +28,8 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
   const hostRef = useRef<HTMLDivElement>(null)
   const playerRef = useRef<YTPlayer | null>(null)
   const readyRef = useRef(false)
+  /** 就緒後要不要播放：還沒就緒時按的播放、暫停先記在這裡（R176） */
+  const wantPlay = useRef(autoplay)
   /**
    * 第一次開始播放的時間：YouTube 在影片開始播放前不提供字幕清單；
    * 沒有字幕的影片不會觸發 onApiChange，播放後一段時間還沒有清單才判斷為「沒有字幕」（R31 AC5）
@@ -93,7 +95,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
               p.setVolume(v)
               if (m) p.mute()
               else p.unMute()
-              if (autoplay) p.playVideo()
+              if (wantPlay.current) p.playVideo()
               else latest.current.onStatus('paused')
               // 載入字幕模組才拿得到字幕軌，載入後在 onApiChange 套用選擇（R31）
               p.loadModule('captions')
@@ -163,12 +165,20 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
   useEffect(() => applyCaptionsRef.current(), [captions])
 
   useEffect(() => {
-    if (!active && readyRef.current) playerRef.current?.pauseVideo()
+    if (active) return
+    if (readyRef.current) playerRef.current?.pauseVideo()
+    else wantPlay.current = false
   }, [active])
 
   useImperativeHandle(ref, () => ({
-    play: () => readyRef.current && playerRef.current?.playVideo(),
-    pause: () => readyRef.current && playerRef.current?.pauseVideo(),
+    play: () => {
+      if (readyRef.current) playerRef.current?.playVideo()
+      else wantPlay.current = true
+    },
+    pause: () => {
+      if (readyRef.current) playerRef.current?.pauseVideo()
+      else wantPlay.current = false
+    },
     getTitle: () => (readyRef.current && playerRef.current?.getVideoData().title) || null,
     getQualityOptions: () =>
       readyRef.current && playerRef.current ? youtubeHeights(playerRef.current.getAvailableQualityLevels()) : [],
