@@ -20,10 +20,16 @@ export function isHttpFailure(status: number | null | undefined): boolean {
 }
 
 /** 錯誤狀態的種類：網頁載入失敗，或主要影片需要 DRM（R16） */
-export type WebFailure = 'load' | 'drm'
+/** http：網站明確拒絕（4xx），自動重試也不會好（R175） */
+export type WebFailure = 'load' | 'http' | 'drm'
+
+/** HTTP 狀態碼的錯誤種類：伺服器錯誤、逾時、太多請求是暫時的，其他 4xx 不是（R175） */
+export const httpFailure = (status: number): WebFailure =>
+  status >= 500 || status === 408 || status === 429 ? 'load' : 'http'
 
 export const WEB_FAILURE_TEXT: Record<WebFailure, string> = {
   load: '無法載入網頁',
+  http: '無法載入網頁',
   drm: '這個影片有版權保護，無法播放'
 }
 

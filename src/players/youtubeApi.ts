@@ -56,16 +56,28 @@ declare global {
 
 let loading: Promise<YTNamespace> | null = null
 
+/** 這麼久還沒準備好就算失敗（R175）：script 載入了、但它再載入的播放元件失敗時，不會有任何通知 */
+const API_TIMEOUT_MS = 20000
+
 export function loadYouTubeApi(): Promise<YTNamespace> {
   if (loading) return loading
   loading = new Promise((resolve, reject) => {
-    window.onYouTubeIframeAPIReady = () => resolve(window.YT!)
     const script = document.createElement('script')
-    script.src = 'https://www.youtube.com/iframe_api'
-    script.onerror = () => {
+    const fail = () => {
+      clearTimeout(timer)
       loading = null
+      script.remove()
+      // 留著載入到一半的 YT，下次 iframe_api 會以為已經在載入而什麼都不做
+      window.YT = undefined
       reject(new Error('無法載入 YouTube 播放器'))
     }
+    const timer = setTimeout(fail, API_TIMEOUT_MS)
+    window.onYouTubeIframeAPIReady = () => {
+      clearTimeout(timer)
+      resolve(window.YT!)
+    }
+    script.src = 'https://www.youtube.com/iframe_api'
+    script.onerror = fail
     document.head.appendChild(script)
   })
   return loading

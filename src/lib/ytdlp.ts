@@ -175,6 +175,17 @@ export function isOutdatedError(stderr: string): boolean {
   return OUTDATED_PATTERNS.some((p) => p.test(errors))
 }
 
+/** 逾時、斷線、伺服器錯誤：過一下再試一次可能就好（R176）；4xx、不支援的網址、影片本身的問題不算 */
+const TRANSIENT_PATTERNS = [
+  /getaddrinfo|Temporary failure in name resolution/i,
+  /timed out/i,
+  /Connection (reset|aborted|refused)|RemoteDisconnected|Remote end closed/i,
+  /IncompleteRead|EOF occurred/i,
+  /HTTP Error 5\d\d/i
+]
+export const isTransientError = (stderr: string) =>
+  stderr.split(/\r?\n/).some((l) => l.startsWith('ERROR:') && TRANSIENT_PATTERNS.some((p) => p.test(l)))
+
 export type UpdateOutcome = 'updated' | 'latest' | 'failed'
 
 /** yt-dlp --update-to 的輸出判斷（R92）；以 2026-11-06 實際執行的輸出為準 */

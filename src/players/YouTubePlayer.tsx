@@ -17,6 +17,8 @@ interface Props extends PlayerProps {
 
 /** 開始播放這麼久之後還拿不到字幕清單，就當作沒有字幕（R31 AC5） */
 const NO_CAPTIONS_AFTER_MS = 3000
+/** 建立播放器這麼久還沒就緒就算載入失敗（R175）：內嵌網頁連不上時 YouTube 不會回報錯誤 */
+const READY_TIMEOUT_MS = 30000
 
 export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePlayer(
   { videoId, quality, captions, startAt, muted, volume, autoplay, active, onStatus },
@@ -26,6 +28,8 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
   const hostRef = useRef<HTMLDivElement>(null)
   const playerRef = useRef<YTPlayer | null>(null)
   const readyRef = useRef(false)
+  /** 就緒後要不要播放：還沒就緒時按的播放、暫停先記在這裡（R176） */
+  const wantPlay = useRef(autoplay)
   /**
    * 第一次開始播放的時間：YouTube 在影片開始播放前不提供字幕清單；
    * 沒有字幕的影片不會觸發 onApiChange，播放後一段時間還沒有清單才判斷為「沒有字幕」（R31 AC5）
@@ -55,6 +59,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
 
   useEffect(() => {
     let cancelled = false
+    let readyTimer: ReturnType<typeof setTimeout> | undefined
     // YouTube API 會把元素換成 iframe，所以另外建一個不歸 React 管的元素給它
     const target = document.createElement('div')
     hostRef.current!.appendChild(target)
@@ -63,6 +68,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
     loadYouTubeApi()
       .then((YT) => {
         if (cancelled) return
+        readyTimer = setTimeout(() => latest.current.onStatus('error'), READY_TIMEOUT_MS)
         playerRef.current = new YT.Player(target, {
           videoId,
           width: '100%',
@@ -83,12 +89,13 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
           },
           events: {
             onReady: ({ target: p }) => {
+              clearTimeout(readyTimer)
               readyRef.current = true
               const { muted: m, volume: v } = latest.current
               p.setVolume(v)
               if (m) p.mute()
               else p.unMute()
-              if (autoplay) p.playVideo()
+              if (wantPlay.current) p.playVideo()
               else latest.current.onStatus('paused')
               // 載入字幕模組才拿得到字幕軌，載入後在 onApiChange 套用選擇（R31）
               p.loadModule('captions')
@@ -118,7 +125,10 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
               }
             },
             // 100 找不到 / 101、150 禁止內嵌 / 2 參數錯誤 / 5 HTML5 播放器錯誤（R2 AC6、R48）
-            onError: ({ data }) => latest.current.onStatus('error', youtubeFailure(data))
+            onError: ({ data }) => {
+              clearTimeout(readyTimer)
+              latest.current.onStatus('error', youtubeFailure(data))
+            }
           }
         })
       })
@@ -128,6 +138,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
 
     return () => {
       cancelled = true
+      clearTimeout(readyTimer)
       readyRef.current = false
       tracksRef.current = null
       playedAtRef.current = 0
@@ -154,12 +165,20 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
   useEffect(() => applyCaptionsRef.current(), [captions])
 
   useEffect(() => {
-    if (!active && readyRef.current) playerRef.current?.pauseVideo()
+    if (active) return
+    if (readyRef.current) playerRef.current?.pauseVideo()
+    else wantPlay.current = false
   }, [active])
 
   useImperativeHandle(ref, () => ({
-    play: () => readyRef.current && playerRef.current?.playVideo(),
-    pause: () => readyRef.current && playerRef.current?.pauseVideo(),
+    play: () => {
+      if (readyRef.current) playerRef.current?.playVideo()
+      else wantPlay.current = true
+    },
+    pause: () => {
+      if (readyRef.current) playerRef.current?.pauseVideo()
+      else wantPlay.current = false
+    },
     getTitle: () => (readyRef.current && playerRef.current?.getVideoData().title) || null,
     getQualityOptions: () =>
       readyRef.current && playerRef.current ? youtubeHeights(playerRef.current.getAvailableQualityLevels()) : [],

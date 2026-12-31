@@ -302,6 +302,11 @@ button.active {
   color: var(--muted-text);
 }
 
+/* 自動重試中（R175）：不攔截點擊，浮動按鈕照常可以用 */
+.cell-retrying {
+  pointer-events: none;
+}
+
 .url-input {
   width: min(360px, 90%);
   padding: 6px 10px;

@@ -35,6 +35,8 @@ import type { ViewSettings } from './lib/settings'
 import type { NavState, PlayerHandle, PlayStatus } from './players/types'
 import type { WebMode } from './players/webTypes'
 import type { Failure } from './lib/webErrors'
+import { isTransientFailure, PlayIntent, retriesByApp, RetryCounter } from './lib/autoRetry'
+import { LoadQueue } from './lib/loadQueue'
 import type { Quality } from './lib/quality'
 import { BRIGHTNESS_DEFAULT } from './lib/brightness'
 import type { YtMode } from './players/YouTubeSource'
@@ -205,6 +207,37 @@ export default function App({ initial }: { initial: ViewSettings }) {
   const statusesRef = useRef(statuses)
   statusesRef.current = statuses
   const [failures, setFailures] = useState<Record<number, Failure>>({})
+  const failuresRef = useRef(failures)
+  failuresRef.current = failures
+  // ---- 自動重試（R175）與載入排隊（R176） ----
+  /** 自動重試中的來源 id → 第幾次；重新載入成功、或不再重試時移除 */
+  const [retrying, setRetrying] = useState<Record<number, number>>({})
+  const clearRetrying = (id: number) =>
+    setRetrying((prev) => {
+      if (!(id in prev)) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  const retryCounter = useRef(new RetryCounter())
+  const intents = useRef(new PlayIntent())
+  /** 等著重新載入的計時；這段期間壞掉的播放器回報的狀態不算 */
+  const retryTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
+  const cancelRetry = (id: number) => {
+    clearTimeout(retryTimers.current.get(id))
+    retryTimers.current.delete(id)
+    clearRetrying(id)
+  }
+  // 開啟程式時還原的格子全部先排隊，畫面出來後依序載入，顯示中的格子優先
+  const [queued, setQueued] = useState<ReadonlySet<number>>(() => new Set(slots.flatMap((s) => (s ? [s.id] : []))))
+  const queueRef = useRef<LoadQueue | null>(null)
+  const loadQueue = (queueRef.current ??= new LoadQueue(setQueued))
+  useEffect(() => {
+    const ids = (visible: boolean) =>
+      slots.flatMap((s, i) => (s && isVisible(i, shapeOf(initial.layout)) === visible ? [s.id] : []))
+    loadQueue.add([...ids(true), ...ids(false)])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [navStates, setNavStates] = useState<Record<number, NavState>>({})
   const onNavState = useCallback((id: number, s: NavState) => setNavStates((prev) => ({ ...prev, [id]: s })), [])
   const players = useRef(new Map<number, PlayerHandle>())
@@ -258,8 +291,9 @@ export default function App({ initial }: { initial: ViewSettings }) {
     let changed = false
     for (const s of slotsRef.current) {
       if (!s) continue
-      const p = players.current.get(s.id)?.getProgress() ?? null
-      // 還不知道進度（例如影片資訊還沒讀到）時保留原本的值
+      // 還不知道進度（例如影片資訊還沒讀到）、載入失敗、等著自動重試時保留原本的值
+      const broken = statusesRef.current[s.id] === 'error' || retryTimers.current.has(s.id)
+      const p = broken ? null : (players.current.get(s.id)?.getProgress() ?? null)
       const pos = p ? resumePosition(p, statusesRef.current[s.id] === 'ended') : (prev[s.id] ?? s.resume)
       next[s.id] = pos
       const old = prev[s.id] ?? s.resume
@@ -332,6 +366,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
   const slotsRef = useRef(slots)
   slotsRef.current = slots
   const onLoaded = useCallback((id: number) => {
+    loadQueue.settle(id)
     const s = slotsRef.current.find((x) => x?.id === id)
     // YouTube 網站頁面不是影片，不記錄到歷史（R57）
     if (!s || !s.record || recorded.current.has(id) || isYouTubeSite(s.url)) return
@@ -352,6 +387,16 @@ export default function App({ initial }: { initial: ViewSettings }) {
       })
       return
     }
+    const now = Date.now()
+    // 等著自動重試時：自己恢復播放就不用重試，其他狀態是壞掉的播放器回報的，不算（R175）
+    if (retryTimers.current.has(id)) {
+      if (status !== 'playing') return
+      cancelRetry(id)
+    }
+    intents.current.onStatus(id, status, now)
+    if (status !== 'loading') loadQueue.settle(id)
+    if (status === 'error' && scheduleRetryRef.current(id, failure)) return
+    if (status !== 'loading') clearRetrying(id)
     // 網頁來源以「網頁載入完成」為準，其他來源以開始播放或暫停為準
     const s = slotsRef.current.find((x) => x?.id === id)
     // 其他網站用 yt-dlp 播放時沒有網頁，也以開始播放或暫停為準（R103）
@@ -364,7 +409,13 @@ export default function App({ initial }: { initial: ViewSettings }) {
       p?.seek(0)
       p?.play()
     }
-    if (failure) setFailures((prev) => (prev[id] === failure ? prev : { ...prev, [id]: failure }))
+    // 重新載入時 id 不變，沒有種類的錯誤要清掉上次的種類
+    if (status === 'error')
+      setFailures((prev) => {
+        if (prev[id] === failure) return prev
+        const { [id]: _, ...rest } = prev
+        return failure ? { ...rest, [id]: failure } : rest
+      })
   }, [])
 
   /** 這一格放入新的網址時的來源（更換網址的規則，R2 AC8）；背景的來源頁面關閉（R63） */
@@ -688,11 +739,113 @@ export default function App({ initial }: { initial: ViewSettings }) {
   exitSoloRef.current = exitSolo
 
 
+  // 錯誤畫面的「重新載入」：換新的 id 重新載入時，觀看進度跟著帶過去（R55）
+  const retrySource = (s: Source, autoplay: boolean): Source => ({
+    ...s,
+    id: newSourceId(),
+    autoplay,
+    record: true,
+    resume: s.id in positions ? positions[s.id] : s.resume
+  })
   const onRetry = (index: number) => {
     const s = slots[index]
-    // 換新的 id 重新載入時，觀看進度跟著帶過去（R55）
-    if (s) setSlots(setSlot(slots, index, { ...s, id: newSourceId(), autoplay: true, record: true, resume: positions[s.id] ?? s.resume }))
+    if (s) setSlots(setSlot(slots, index, retrySource(s, true)))
   }
+
+  // 載入失敗、重新載入有機會好的格子（R175）；隱藏的格子不算
+  const failedIndices = slots.flatMap((s, i) =>
+    s && statuses[s.id] === 'error' && failures[s.id] !== 'drm' && !queued.has(s.id) && isVisible(i, shape, soloIndex) ? [i] : []
+  )
+  const onReloadFailed = () => {
+    let next = slots
+    const ids: number[] = []
+    for (const i of failedIndices) {
+      const s = slots[i]!
+      const r = retrySource(s, intents.current.get(s.id, s.autoplay, Date.now()))
+      ids.push(r.id)
+      next = setSlot(next, i, r)
+    }
+    loadQueue.add(ids)
+    setSlots(next)
+  }
+
+  /** 重新建立播放器（R175）：id 與設定不變，接續原本的位置，維持原本的播放或暫停；隱藏的格子不播放 */
+  const reloadSource = (id: number, at?: number | null) => {
+    const index = slotsRef.current.findIndex((x) => x?.id === id)
+    const s = slotsRef.current[index]
+    if (!s) return
+    const next = {
+      ...s,
+      autoplay: intents.current.get(id, s.autoplay, Date.now()) && isVisible(index, shape, soloIndex),
+      resume: at !== undefined ? at : id in positions ? positions[id] : s.resume,
+      reloads: (s.reloads ?? 0) + 1
+    }
+    // YouTube 網頁模式：重新載入網頁上目前的影片（R66）
+    const videoId = s.youtubePage ? pageVideoId(s) : null
+    if (videoId) {
+      next.parsed = { kind: 'web', url: youtubePageUrl(videoId, next.resume ?? 0) }
+      next.resume = null
+    }
+    setSlots((prev) => prev.map((x) => (x?.id === id ? next : x)))
+  }
+  const reloadSourceRef = useRef(reloadSource)
+  reloadSourceRef.current = reloadSource
+
+  /** 暫時性的錯誤：排定自動重試，回傳是否要重試（R175） */
+  const scheduleRetryRef = useRef<(id: number, failure: Failure | undefined) => boolean>(() => false)
+  scheduleRetryRef.current = (id, failure) => {
+    const s = slotsRef.current.find((x) => x?.id === id)
+    // 已經放棄、顯示錯誤的格子：同一個播放器再回報錯誤時不重新開始
+    if (!s || statusesRef.current[id] === 'error' || !retriesByApp(s.parsed.kind) || !isTransientFailure(failure)) return false
+    const plan = retryCounter.current.next(id, Date.now(), Math.random())
+    if (!plan) return false
+    // 先記下現在要播放還是暫停：等待期間壞掉的播放器不再影響它，使用者按播放、暫停才會改變
+    intents.current.set(id, intents.current.get(id, s.autoplay, Date.now()))
+    setStatuses((prev) => ({ ...prev, [id]: 'loading' }))
+    setRetrying((prev) => ({ ...prev, [id]: plan.attempt }))
+    retryTimers.current.set(
+      id,
+      setTimeout(() => {
+        retryTimers.current.delete(id)
+        // 網頁逐步顯示內容，重新載入後就不蓋住
+        if (s.parsed.kind === 'web') clearRetrying(id)
+        reloadSourceRef.current(id)
+      }, plan.delay)
+    )
+    return true
+  }
+
+  // 齒輪選單的「重新載入」（R175）：網頁重新整理目前的頁面，其他重新建立播放器
+  const onReload = (index: number) => {
+    const s = slots[index]
+    if (!s) return
+    const waiting = retryTimers.current.has(s.id)
+    cancelRetry(s.id)
+    retryCounter.current.reset(s.id)
+    loadQueue.settle(s.id)
+    const p = players.current.get(s.id)
+    if (!waiting && p?.reload?.()) return
+    // 用現在的位置，不用等每 5 秒讀一次的紀錄
+    const progress = waiting || statuses[s.id] === 'error' ? null : (p?.getProgress() ?? null)
+    const at = progress ? resumePosition(progress, statuses[s.id] === 'ended') : undefined
+    reloadSource(s.id, at)
+  }
+
+  // 網路恢復連線：暫時性的錯誤而失敗的格子自動重新載入（R175）
+  useEffect(() => {
+    const onOnline = () => {
+      const ids = slotsRef.current.flatMap((s) =>
+        s && statusesRef.current[s.id] === 'error' && isTransientFailure(failuresRef.current[s.id]) ? [s.id] : []
+      )
+      if (ids.length === 0) return
+      ids.forEach((id) => retryCounter.current.reset(id))
+      loadQueue.add(ids)
+      ids.forEach((id) => reloadSourceRef.current(id))
+    }
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // YouTube 網站頁面（R57）與 YouTube 網頁模式（R66）固定是整頁模式
   useEffect(() => {
@@ -871,15 +1024,20 @@ export default function App({ initial }: { initial: ViewSettings }) {
   // 每格的播放／暫停按鈕：只影響這一格（R26）
   const onTogglePlay = (index: number) => {
     const s = slots[index]
-    const p = s && players.current.get(s.id)
-    if (!p) return
-    if (isPlayingStatus(statuses[s.id])) p.pause()
-    else p.play()
+    if (s) setPlaying(s, !isPlayingStatus(statuses[s.id]))
+  }
+  /** 播放或暫停一個來源；還在排隊、等著自動重試時記下來，載入時套用（R175、R176） */
+  const setPlaying = (s: Source, play: boolean) => {
+    intents.current.set(s.id, play)
+    if (queued.has(s.id)) setSlots((prev) => prev.map((x) => (x?.id === s.id ? { ...x, autoplay: play } : x)))
+    const p = players.current.get(s.id)
+    if (play) p?.play()
+    else p?.pause()
   }
 
   const controllable = controllableIndices(slots, shape, statuses, soloIndex)
-  const playAll = () => controllable.forEach((i) => players.current.get(slots[i]!.id)?.play())
-  const pauseAll = () => controllable.forEach((i) => players.current.get(slots[i]!.id)?.pause())
+  const playAll = () => controllable.forEach((i) => setPlaying(slots[i]!, true))
+  const pauseAll = () => controllable.forEach((i) => setPlaying(slots[i]!, false))
 
   // 快捷鍵（R9）。網址輸入框自己處理按鍵，不會傳到這裡。
   const runShortcut = (key: string): boolean => {
@@ -1051,6 +1209,9 @@ export default function App({ initial }: { initial: ViewSettings }) {
         onSubmitUrl={onSubmitUrl}
         onRemove={onRemove}
         onRetry={onRetry}
+        onReload={onReload}
+        retrying={retrying}
+        queued={queued}
         onUseYoutubeWeb={onUseYoutubeWeb}
         onYouTubeVideo={onYouTubeVideo}
         onBack={onBack}
@@ -1123,6 +1284,8 @@ export default function App({ initial }: { initial: ViewSettings }) {
         onPlayAll={playAll}
         onPauseAll={pauseAll}
         onMuteAll={() => setSlots(muteAll(slots))}
+        failedCount={failedIndices.length}
+        onReloadFailed={onReloadFailed}
         listOpen={listOpen}
         onToggleList={() => setListOpen((o) => !o)}
         onToggleFullscreen={() => runShortcutRef.current('F11')}

@@ -51,6 +51,12 @@ interface Props {
   onSubmitUrl(index: number, text: string): string | null
   onRemove(index: number): void
   onRetry(index: number): void
+  /** 齒輪選單的「重新載入」（R175） */
+  onReload(index: number): void
+  /** 自動重試中的來源 id → 第幾次（R175） */
+  retrying: Record<number, number>
+  /** 還在排隊、先不建立播放器的來源 id（R176） */
+  queued: ReadonlySet<number>
   /** YouTube 網站頁面換到影片頁（R57）；from 是點影片前的頁面網址（R63） */
   onYouTubeVideo(id: number, url: string, from: string): void
   /** 回到 YouTube 頁面（R63） */
@@ -218,8 +224,9 @@ export function Grid(props: Props) {
               filter: brightnessFilter(source.brightness, props.masterBrightness)
             }}
           >
-            {source.parsed.kind === 'youtube' ? (
+            {props.queued.has(source.id) ? null : source.parsed.kind === 'youtube' ? (
               <YouTubeSource
+                key={source.reloads}
                 videoId={source.parsed.videoId}
                 quality={source.quality}
                 captions={source.captions}
@@ -233,6 +240,7 @@ export function Grid(props: Props) {
               />
             ) : source.parsed.kind === 'web' && isOtherSite(source) ? (
               <WebSource
+                key={source.reloads}
                 url={source.parsed.url}
                 adblock={source.adblock}
                 mode={props.webModes[source.id] ?? 'video'}
@@ -249,6 +257,7 @@ export function Grid(props: Props) {
               />
             ) : source.parsed.kind === 'web' ? (
               <WebPlayer
+                key={source.reloads}
                 url={source.parsed.url}
                 adblock={source.adblock}
                 mode={props.webModes[source.id] ?? 'video'}
@@ -260,7 +269,7 @@ export function Grid(props: Props) {
                 {...common}
               />
             ) : (
-              <VideoPlayer kind={source.parsed.kind} url={source.parsed.url} quality={source.quality} {...common} />
+              <VideoPlayer key={source.reloads} kind={source.parsed.kind} url={source.parsed.url} quality={source.quality} {...common} />
             )}
           </div>
         )
@@ -276,12 +285,15 @@ export function Grid(props: Props) {
             style={rectStyle(r)}
             topRow={r.y < EPS}
             source={source}
-            status={source ? statuses[source.id] : undefined}
+            status={source ? (props.queued.has(source.id) ? 'loading' : statuses[source.id]) : undefined}
+            queued={!!source && props.queued.has(source.id)}
+            retrying={source ? (props.retrying[source.id] ?? null) : null}
             failure={source ? props.failures[source.id] : undefined}
             ytMode={source ? props.ytModes[source.id] : undefined}
             onSubmitUrl={props.onSubmitUrl}
             onRemove={props.onRemove}
             onRetry={props.onRetry}
+            onReload={props.onReload}
             onBack={props.onBack}
             onYouTubeMenu={props.onYouTubeMenu}
             onSkip={props.onSkip}
