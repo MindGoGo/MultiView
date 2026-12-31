@@ -5,6 +5,7 @@ import { isAudible } from '../lib/audio'
 import type { AudioMenu, PlayStatus } from '../players/types'
 import type { WebMode } from '../players/webTypes'
 import type { NavState } from '../players/types'
+import { retryLabel } from '../lib/autoRetry'
 import { WEB_FAILURE_TEXT, YOUTUBE_FAILURE_TEXT, type Failure, type WebFailure, type YouTubeFailure } from '../lib/webErrors'
 import type { Progress } from '../lib/progress'
 import { ProgressBar } from './ProgressBar'
@@ -43,6 +44,12 @@ interface Props {
   onSubmitUrl(index: number, text: string): string | null
   onRemove(index: number): void
   onRetry(index: number): void
+  /** 齒輪選單的「重新載入」（R175） */
+  onReload(index: number): void
+  /** 自動重試中：第幾次（R175） */
+  retrying: number | null
+  /** 排隊等著載入，還沒有播放器（R176） */
+  queued: boolean
   /** 回到 YouTube 頁面（R63） */
   onBack(index: number): void
   /**
@@ -327,7 +334,7 @@ export function Cell(props: Props) {
   const view = controlsView({ pageMode, shown: controlsShown, expanded, busy })
   const badge = source ? playbackBadge(source, props.ytMode) : null
   // 讀取動畫（R99）
-  const loading = useLoadingVisible(source ? loadingKind({ status, ytMode: props.ytMode, isWeb, showInput }) : null)
+  const loading = useLoadingVisible(source ? loadingKind({ status, ytMode: props.ytMode, isWeb: isWeb && !props.queued, showInput }) : null)
   /** 找到影片了（暫停、播放中、播完），還沒有進度條時也可以按播放（R54）；載入中不算 */
   const videoFound = status === 'paused' || status === 'playing' || status === 'ended'
 
@@ -387,6 +394,7 @@ export function Cell(props: Props) {
     if (webByYtdlp) items.push({ key: 'useweb', label: '改用網頁播放' })
     items.push(
       { key: 'favorite', label: props.favorite ? '從最愛移除' : '加入最愛', checked: props.favorite },
+      { key: 'reload', label: '重新載入' },
       { key: 'edit', label: '更換網址' },
       { key: 'remove', label: '移除', danger: true }
     )
@@ -404,6 +412,7 @@ export function Cell(props: Props) {
     else if (key === 'adblock') props.onToggleAdblock(index)
     else if (key === 'useweb') props.onUseWebPage(index)
     else if (key === 'favorite') props.onToggleFavorite(index)
+    else if (key === 'reload') props.onReload(index)
     else if (key === 'edit') setEditing(true)
     else if (key === 'remove') onRemove(index)
   }
@@ -673,7 +682,14 @@ export function Cell(props: Props) {
         </div>
       )}
 
-      {loading && <LoadingCritter kind={loading} />}
+      {/* 自動重試中（R175）：蓋住播放器自己的錯誤畫面 */}
+      {props.retrying !== null && !showInput ? (
+        <div className="cell-center cell-retrying">
+          <LoadingCritter kind="loading" label={retryLabel(props.retrying)} />
+        </div>
+      ) : (
+        loading && <LoadingCritter kind={loading} />
+      )}
 
       {/* SponsorBlock 的跳過提示（R161）：右上角，5 秒後自動收起。浮動按鈕顯示時移到右上按鈕的下面（R166，和 iOS 相同）；
           最上排的格子在工具列顯示時也往下移 */}
@@ -694,17 +710,18 @@ export function Cell(props: Props) {
               {props.failure === 'embed' && (
                 <button onClick={() => props.onUseYoutubeWeb(index)}>改用 YouTube 網頁播放</button>
               )}
+              <button onClick={() => onRetry(index)}>重新載入</button>
             </>
           ) : isWeb ? (
-            // 網頁載入失敗可以重試；DRM 只能更換網址（R16）
+            // 網頁載入失敗可以重新載入；DRM 只能更換網址（R16）
             <>
               <div>{WEB_FAILURE_TEXT[(props.failure as WebFailure | undefined) ?? 'load']}</div>
-              {props.failure !== 'drm' && <button onClick={() => onRetry(index)}>重試</button>}
+              {props.failure !== 'drm' && <button onClick={() => onRetry(index)}>重新載入</button>}
             </>
           ) : (
             <>
               <div>無法載入影片</div>
-              <button onClick={() => onRetry(index)}>重試</button>
+              <button onClick={() => onRetry(index)}>重新載入</button>
             </>
           )}
           <button onClick={() => setEditing(true)}>更換網址</button>

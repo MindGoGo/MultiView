@@ -17,6 +17,8 @@ interface Props extends PlayerProps {
 
 /** 開始播放這麼久之後還拿不到字幕清單，就當作沒有字幕（R31 AC5） */
 const NO_CAPTIONS_AFTER_MS = 3000
+/** 建立播放器這麼久還沒就緒就算載入失敗（R175）：內嵌網頁連不上時 YouTube 不會回報錯誤 */
+const READY_TIMEOUT_MS = 30000
 
 export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePlayer(
   { videoId, quality, captions, startAt, muted, volume, autoplay, active, onStatus },
@@ -55,6 +57,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
 
   useEffect(() => {
     let cancelled = false
+    let readyTimer: ReturnType<typeof setTimeout> | undefined
     // YouTube API 會把元素換成 iframe，所以另外建一個不歸 React 管的元素給它
     const target = document.createElement('div')
     hostRef.current!.appendChild(target)
@@ -63,6 +66,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
     loadYouTubeApi()
       .then((YT) => {
         if (cancelled) return
+        readyTimer = setTimeout(() => latest.current.onStatus('error'), READY_TIMEOUT_MS)
         playerRef.current = new YT.Player(target, {
           videoId,
           width: '100%',
@@ -83,6 +87,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
           },
           events: {
             onReady: ({ target: p }) => {
+              clearTimeout(readyTimer)
               readyRef.current = true
               const { muted: m, volume: v } = latest.current
               p.setVolume(v)
@@ -118,7 +123,10 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
               }
             },
             // 100 找不到 / 101、150 禁止內嵌 / 2 參數錯誤 / 5 HTML5 播放器錯誤（R2 AC6、R48）
-            onError: ({ data }) => latest.current.onStatus('error', youtubeFailure(data))
+            onError: ({ data }) => {
+              clearTimeout(readyTimer)
+              latest.current.onStatus('error', youtubeFailure(data))
+            }
           }
         })
       })
@@ -128,6 +136,7 @@ export const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePla
 
     return () => {
       cancelled = true
+      clearTimeout(readyTimer)
       readyRef.current = false
       tracksRef.current = null
       playedAtRef.current = 0

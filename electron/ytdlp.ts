@@ -8,6 +8,7 @@ import {
   compareVersion,
   isCloudflareChallenge,
   isOutdatedError,
+  isTransientError,
   normalizeUpdateRecord,
   parseUpdateOutput,
   parseVersion,
@@ -43,6 +44,7 @@ const recordPath = () => path.join(binDir(), 'update.json')
 
 /** 還在執行的 yt-dlp；關閉程式時結束（R89） */
 const children = new Set<ChildProcess>()
+let quitting = false
 
 interface ExecResult {
   code: number | null
@@ -50,6 +52,8 @@ interface ExecResult {
   stderr: string
   /** 檔案不存在或無法執行 */
   missing: boolean
+  /** 超過時間被結束 */
+  timedOut: boolean
 }
 
 function exec(args: string[], timeout: number): Promise<ExecResult> {
@@ -68,7 +72,7 @@ function exec(args: string[], timeout: number): Promise<ExecResult> {
         children.delete(child)
         const err = error as (NodeJS.ErrnoException & { code?: unknown }) | null
         const missing = !!err && (err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'UNKNOWN')
-        resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr, missing })
+        resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr, missing, timedOut: !!error?.killed })
       }
     )
     children.add(child)
@@ -161,6 +165,11 @@ async function run(key: string): Promise<ResolveResult> {
     targetUrl(key)
   ]
   let r = await exec(resolveArgs([]), RESOLVE_TIMEOUT_MS)
+  // 逾時或網路錯誤（多格同時解析時比較容易遇到）：再試一次才算失敗（R176）
+  if (r.code !== 0 && !quitting && (r.timedOut || isTransientError(r.stderr))) {
+    await new Promise((resolve) => setTimeout(resolve, TRANSIENT_RETRY_MS))
+    if (!quitting) r = await exec(resolveArgs([]), RESOLVE_TIMEOUT_MS)
+  }
   // 其他網站遇到 Cloudflare 的機器人驗證：用模擬瀏覽器重試一次（R114）
   if (r.code !== 0 && key.startsWith('web:') && isCloudflareChallenge(r.stderr))
     r = await exec(resolveArgs(['--extractor-args', 'generic:impersonate']), RESOLVE_TIMEOUT_MS)
@@ -187,6 +196,8 @@ async function run(key: string): Promise<ResolveResult> {
   return { ok: true, stream }
 }
 
+/** 逾時或網路錯誤時，隔這麼久再解析一次（R176） */
+const TRANSIENT_RETRY_MS = 1500
 const SERVE_WAIT_TRIES = 10
 const SERVE_WAIT_INTERVAL_MS = 1000
 
@@ -278,6 +289,7 @@ export const ytdlp = {
     await checkLatest()
   },
   killAll() {
+    quitting = true
     for (const c of children) c.kill()
     children.clear()
   }

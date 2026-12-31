@@ -40,6 +40,9 @@ interface Props {
   onPlayAll(): void
   onPauseAll(): void
   onMuteAll(): void
+  /** 載入失敗、可以重新載入的格子數；2 格以上才顯示按鈕（R175） */
+  failedCount: number
+  onReloadFailed(): void
   /** 清單面板（R21） */
   listOpen: boolean
   onToggleList(): void
@@ -128,6 +131,11 @@ export function Toolbar(props: Props) {
         <button className="seg-btn" disabled={!canControl} title="全部靜音" aria-label="全部靜音" onClick={props.onMuteAll}>
           <MuteIcon />
         </button>
+        {props.failedCount >= 2 && (
+          <button className="seg-btn seg-text" title="重新載入所有載入失敗的格子" onClick={props.onReloadFailed}>
+            重新載入失敗的 {props.failedCount} 格
+          </button>
+        )}
       </div>
       <div className="toolbar-drag">{toast && <span className="toast">{toast}</span>}</div>
       <div className="toolbar-group">

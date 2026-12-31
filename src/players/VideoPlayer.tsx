@@ -1,7 +1,8 @@
 // mp4 與 m3u8（hls.js）共用的播放器（R2）
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import Hls from 'hls.js'
-import { MAX_RETRIES, RETRY_DELAY_MS, type PlayerHandle, type PlayerProps } from './types'
+import type { PlayerHandle, PlayerProps } from './types'
+import { STREAM_RETRY_DELAYS_MS, withJitter } from '../lib/autoRetry'
 import { progressFromMedia, rangesOf } from '../lib/progress'
 import type { Quality } from '../lib/slots'
 import { capLevelFor, hlsHeights, pickHlsLevel } from '../lib/quality'
@@ -109,16 +110,17 @@ export const VideoPlayer = forwardRef<PlayerHandle, Props>(function VideoPlayer(
     }
 
     const fail = () => {
-      if (retries >= MAX_RETRIES) {
+      if (retries >= STREAM_RETRY_DELAYS_MS.length) {
         hls?.destroy()
         hls = null
         report('error')
         return
       }
+      const delay = withJitter(STREAM_RETRY_DELAYS_MS[retries], Math.random())
       retries++
       report('loading')
       clearTimeout(retryTimer)
-      retryTimer = setTimeout(reload, RETRY_DELAY_MS)
+      retryTimer = setTimeout(reload, delay)
     }
 
     /** yt-dlp 的串流先重新解析（網址可能過期了，R89）；重新解析失敗也算一次重試 */

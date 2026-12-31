@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { parseSource } from '../lib/source'
 import type { WebviewTag } from 'electron'
 import type { NavState, PlayerHandle, PlayerProps, PlayStatus } from './types'
-import { isHttpFailure, isLoadFailure, LOAD_TIMEOUT_MS, type WebFailure } from '../lib/webErrors'
+import { httpFailure, isHttpFailure, isLoadFailure, LOAD_TIMEOUT_MS, type WebFailure } from '../lib/webErrors'
 import { videoModeScale } from '../lib/webVideo'
 import { intentFromReport, shouldWaitForVideo } from '../lib/webPlayback'
 import { WEB_PARTITION, type WebMode, type WebReport, type WebState } from './webTypes'
@@ -151,7 +151,7 @@ export const WebPlayer = forwardRef<PlayerHandle, Props>(function WebPlayer(
     }
     report('loading')
 
-    // 錯誤狀態（R16）：不自動重試，等使用者按「重試」或「更換網址」
+    // 錯誤狀態（R16）：要不要自動重試由上層決定（R175）
     let loadTimer: ReturnType<typeof setTimeout> | undefined
     const fail = (failure: WebFailure) => {
       if (page.current.failed) return
@@ -258,7 +258,7 @@ export const WebPlayer = forwardRef<PlayerHandle, Props>(function WebPlayer(
         else if (e.args[0] === false && view.canGoForward()) view.goForward()
       } else if (e.channel === 'mv:report') {
         const r = e.args[0] as WebReport
-        if (isHttpFailure(r.http)) fail('load')
+        if (isHttpFailure(r.http)) fail(httpFailure(r.http!))
         else if (r.drm) fail('drm')
         if (page.current.failed) return
         page.current.found = r.found
@@ -380,6 +380,24 @@ export const WebPlayer = forwardRef<PlayerHandle, Props>(function WebPlayer(
     goForward: () => {
       const view = viewRef.current
       if (view && page.current.attached && view.canGoForward()) view.goForward()
+    },
+    reload: () => {
+      const view = viewRef.current
+      if (!view || !page.current.attached || page.current.failed) return false
+      // 重新整理後接續目前的位置；直播從最新的位置
+      const p = progressRef.current
+      if (p) pendingStart.current = p.live ? null : p.current
+      pendingSince.current = 0
+      // 影片暫停中：整頁模式的網頁重新整理後會自己開始播放，暫停一次（R66）
+      if (page.current.found && stateRef.current.intent === 'pause') {
+        pauseOnce.current = true
+        updateStateRef.current({ pauseOnStart: true })
+      }
+      progressRef.current = null
+      page.current.found = false
+      setPending(true)
+      view.reload()
+      return true
     },
     seek: (seconds) => {
       const view = viewRef.current

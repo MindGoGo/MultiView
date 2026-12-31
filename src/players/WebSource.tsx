@@ -135,7 +135,9 @@ export const WebSource = forwardRef<PlayerHandle, Props>(function WebSource(prop
     getAudioTracks: () => (planRef.current.kind === 'ytdlp' ? (childRef.current?.getAudioTracks?.() ?? null) : null),
     getUrl: () => childRef.current?.getUrl?.() ?? null,
     goBack: () => childRef.current?.goBack?.(),
-    goForward: () => childRef.current?.goForward?.()
+    goForward: () => childRef.current?.goForward?.(),
+    // 因 yt-dlp 失敗而用網頁時不重新整理，由上層重新建立，再試一次 yt-dlp
+    reload: () => (planRef.current.kind === 'web' && !planRef.current.fallback && childRef.current?.reload?.()) || false
   }))
 
   const key = `${plan.kind}-${start.n}`

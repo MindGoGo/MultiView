@@ -38,6 +38,8 @@ export interface PlayerHandle {
   /** 網頁來源的上一頁／下一頁（R28） */
   goBack?(): void
   goForward?(): void
+  /** 網頁來源重新整理目前的網頁（R175）；沒有網頁或網頁載入失敗時回傳 false，由上層重新建立播放器 */
+  reload?(): boolean
 }
 
 /** 網頁來源能不能上一頁／下一頁（R28） */
@@ -59,7 +61,3 @@ export interface PlayerProps {
   /** 網頁來源「網頁載入完成」時呼叫，用來記錄歷史（R23）；其他來源以開始播放或暫停為準 */
   onLoaded?(): void
 }
-
-/** 載入失敗或斷線時的自動重試次數（R2 AC7） */
-export const MAX_RETRIES = 3
-export const RETRY_DELAY_MS = 1500
