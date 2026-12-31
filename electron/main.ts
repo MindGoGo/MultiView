@@ -719,7 +719,7 @@ function attachWebGuest(guest: Electron.WebContents) {
       reload: () => guest.reload(),
       copyLink: () => clipboard.writeText(params.linkURL),
       openTab: () => sendBrowse({ type: 'tab', url: params.linkURL, opener: id, background: true }),
-      openCell: () => sendBrowse({ type: 'cell', url: params.linkURL })
+      openCell: () => sendBrowse({ type: 'cell', url: params.linkURL, opener: id })
     }
     const items = pageMenuItems({
       editFlags: params.editFlags,

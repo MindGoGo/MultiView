@@ -22,7 +22,7 @@ import { playbackBadge } from '../lib/playbackBadge'
 import { controlsView } from '../lib/pointerZones'
 import { categoryInfo, skippedLabel, type SkipAction, type SponsorSegment } from '../lib/sponsorBlock'
 import type { SplitBlock, SplitDir } from '../lib/layoutTree'
-import { ExitFullscreenIcon, FullscreenIcon, GearIcon, MuteIcon, SpeakerIcon, YouTubeLogo } from './icons'
+import { ExitFullscreenIcon, FullscreenIcon, GearIcon, MuteIcon, ReturnToWebIcon, SpeakerIcon, YouTubeLogo } from './icons'
 import { clickWaitsForDouble, DOUBLE_CLICK_MS, type CellClick, type CellClickAction, type DoubleClickAction } from '../lib/cellClick'
 import { GRADIENT_STOPS, indicatorFill, type AudioIndicator } from '../lib/audioIndicator'
 import { createWheelStepper, sliderKeyValue, sliderWheelValue } from '../lib/sliderInput'
@@ -52,6 +52,7 @@ interface Props {
   queued: boolean
   /** 回到 YouTube 頁面（R63） */
   onBack(index: number): void
+  onReturnToWeb(index: number): void
   /**
    * 「YouTube ▾」選單（R66）：page 看影片的網頁、player 回到播放器、back 回到剛才的 YouTube 頁面；
    * related、comments、chat 開啟 YouTube 小視窗（R78）
@@ -294,7 +295,16 @@ export function Cell(props: Props) {
   }
   const onMouseLeave = () => {
     clearTimeout(idleTimer.current)
+    lastMove.current = ''
     setHover(false)
+  }
+  /** 上次滑鼠移動的位置：畫面改變（例如游標隱藏）時瀏覽器會在原地補送 mousemove，不算移動（R183） */
+  const lastMove = useRef('')
+  const onRealMouseMove = (e: React.MouseEvent) => {
+    const at = `${e.clientX},${e.clientY}`
+    if (at === lastMove.current) return
+    lastMove.current = at
+    onMouseMove()
   }
   const onMouseMoveRef = useRef(onMouseMove)
   onMouseMoveRef.current = onMouseMove
@@ -326,12 +336,13 @@ export function Cell(props: Props) {
   // 整頁模式平常只有小把手，滑鼠移上去才叫出浮動按鈕（R117）；之後和其他格子一樣，
   // 滑鼠靜止或離開格子才收回（R166：按鈕分散在四個角落，不再是離開操作列 0.3 秒就收回）
   const [expanded, setExpanded] = useState(false)
-  const expand = () => setExpanded(true)
   useEffect(() => {
     if (pageMode && hover) return
     setExpanded(false)
   }, [pageMode, hover])
   const view = controlsView({ pageMode, shown: controlsShown, expanded, busy })
+  /** 滑鼠靜止、操作按鈕收起時，游標也隱藏（R183）；整頁模式與直接操作由網站自己決定 */
+  const cursorHidden = !!source && !showInput && !failed && !pageMode && !props.direct && !props.edit && !controlsShown
   const badge = source ? playbackBadge(source, props.ytMode) : null
   // 讀取動畫（R99）
   const loading = useLoadingVisible(source ? loadingKind({ status, ytMode: props.ytMode, isWeb: isWeb && !props.queued, showInput }) : null)
@@ -492,12 +503,12 @@ export function Cell(props: Props) {
 
   return (
     <div
-      className={`cell ${source ? 'filled' : 'empty'} ${props.moving ? 'moving' : ''} ${props.dropTarget ? 'drop-target' : ''} ${props.direct || pageMode ? 'direct' : ''} ${props.topRow ? 'top-row' : ''} ${props.edit ? 'editing' : ''}`}
+      className={`cell ${source ? 'filled' : 'empty'} ${props.moving ? 'moving' : ''} ${props.dropTarget ? 'drop-target' : ''} ${props.direct || pageMode ? 'direct' : ''} ${props.topRow ? 'top-row' : ''} ${props.edit ? 'editing' : ''} ${cursorHidden ? 'cursor-hidden' : ''}`}
       ref={cellRef}
       style={style}
       data-index={index}
       data-page={pageMode ? '' : undefined}
-      onMouseMove={onMouseMove}
+      onMouseMove={onRealMouseMove}
       // 整頁模式由主程序回報的游標位置判斷離開格子：游標從浮動按鈕移到網頁上時，格子也會收到 mouseleave（R171 修正）
       onMouseLeave={() => !pageMode && onMouseLeave()}
       // 在影片上按住拖曳就換位（R172）；移動不到 MOVE_DRAG_PX 放開時算點一下
@@ -736,13 +747,19 @@ export function Cell(props: Props) {
           className="center-play"
           title={isPlayingStatus(status) ? '暫停這一格' : '播放這一格'}
           onClick={togglePlay}
-          onMouseMove={onMouseMove}
         >
           {isPlayingStatus(status) ? '❚❚' : '▶'}
         </button>
       )}
-      {source && !editing && view === 'handle' && (
-        <button className="cell-handle" title="顯示操作按鈕" aria-label="顯示操作按鈕" onMouseEnter={expand} onClick={expand}>
+      {/* 整頁模式（R117、R182）：按一下展開、再按一下收起，展開後留在原位；移上去不展開，否則進度條會出現在游標下 */}
+      {source && !editing && pageMode && view !== 'none' && (
+        <button
+          className={`cell-handle ${view === 'bar' ? 'active' : ''}`}
+          title={view === 'bar' ? '收起操作按鈕' : '顯示操作按鈕'}
+          aria-label={view === 'bar' ? '收起操作按鈕' : '顯示操作按鈕'}
+          aria-expanded={view === 'bar'}
+          onClick={() => setExpanded(view !== 'bar')}
+        >
           ⋯
         </button>
       )}
@@ -752,6 +769,16 @@ export function Cell(props: Props) {
           <div className="scrim top" />
           <div className="scrim bottom" />
           <div className="fab-row top-right">
+            {source.web && (
+              <button
+                className="fab"
+                title="回到原本的網頁，接續目前的時間（Backspace）"
+                aria-label="回到網頁"
+                onClick={() => props.onReturnToWeb(index)}
+              >
+                <ReturnToWebIcon />
+              </button>
+            )}
             {pageMode && (
               <>
                 <button className="fab" title="上一頁" disabled={!props.nav?.back} onClick={() => props.onNav(index, true)}>

@@ -646,6 +646,25 @@ button.link {
   pointer-events: auto;
 }
 
+.cell-handle.active {
+  background: rgba(61, 139, 253, 0.6);
+}
+
+/* 展開後「⋯」留在原位（R182）：進度條縮短、全螢幕按鈕往上，都不和它重疊 */
+.cell[data-page] .progress {
+  right: 48px;
+}
+
+.cell[data-page] .fab-row.bottom-right {
+  bottom: 32px;
+}
+
+/* 滑鼠靜止時隱藏游標（R183） */
+.cell.cursor-hidden,
+.cell.cursor-hidden * {
+  cursor: none !important;
+}
+
 /* ---- 分隔線（R5） ---- */
 .divider {
   position: absolute;

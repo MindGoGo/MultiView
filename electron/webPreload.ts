@@ -458,6 +458,18 @@ function pauseAll(doc: Document = document) {
   }
 }
 
+/** 接續播放（R184）：跳到指定的秒數或直播最新位置後播放；影片在跨網域子框架裡就往下傳 */
+function resumeLeaf(seconds: number | null, live: boolean) {
+  const v = leafVideo
+  if (!v) {
+    pathFrame(best)?.contentWindow?.postMessage({ [MARK]: 'resume', seconds, live }, '*')
+    return
+  }
+  if (live && v.seekable.length) v.currentTime = v.seekable.end(v.seekable.length - 1)
+  else if (seconds !== null) v.currentTime = seconds
+  void v.play().catch(() => undefined)
+}
+
 function httpStatus(): number | null {
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   return nav?.responseStatus || null
@@ -561,6 +573,8 @@ function onMessage(e: MessageEvent) {
     setState(d.state as WebState, d.onPath === true)
   } else if (d[MARK] === 'seek' && !isTop && e.currentTarget === window && isAncestor(source) && onPath) {
     seekLeaf(Number(d.seconds))
+  } else if (d[MARK] === 'resume' && !isTop && e.currentTarget === window && isAncestor(source) && onPath) {
+    resumeLeaf(typeof d.seconds === 'number' ? d.seconds : null, d.live === true)
   }
 }
 window.addEventListener('message', onMessage)
@@ -571,6 +585,7 @@ if (isTop) {
     seekLeaf(seconds)
     scheduleScan()
   })
+  ipcRenderer.on('mv:resume', (_, seconds: number | null, live: boolean) => resumeLeaf(seconds, live))
   // 網頁重新載入後狀態會遺失，向程式要一次
   ipcRenderer.sendToHost('mv:hello')
 }

@@ -1,7 +1,7 @@
 {
   "name": "multiview",
   "productName": "MultiView",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "在一個視窗中分割顯示多個直播",
   "license": "GPL-3.0-or-later",
   "repository": {

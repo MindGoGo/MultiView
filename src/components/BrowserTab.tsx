@@ -4,6 +4,7 @@ import type { WebviewTag } from 'electron'
 import { WEB_PARTITION, type WebReport, type WebState } from '../players/webTypes'
 import { isLoadFailure } from '../lib/webErrors'
 import type { Progress } from '../lib/progress'
+import type { ResumePoint } from '../lib/webOrigin'
 import { isHttpUrl } from '../lib/addressBar'
 
 export interface TabState {
@@ -30,10 +31,14 @@ export interface TabHandle {
   /** 離開網頁裡影片的全螢幕；網頁沒有回應時為 false */
   exitFullscreen(): Promise<boolean>
   getProgress(): Progress | null
+  /** 主要影片跳到指定的位置並播放（R184） */
+  resume(at: ResumePoint): void
 }
 
 interface Props {
   url: string
+  /** 第一次找到影片時從這個秒數播放（R184） */
+  start?: number
   /** 目前的分頁，而且正在網頁模式 */
   shown: boolean
   /** 在格子模式：暫停並靜音 */
@@ -55,7 +60,7 @@ const stateOf = (held: boolean): WebState => ({
   hold: held
 })
 
-export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url, shown, held, onState, onFullscreen }, ref) {
+export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url, start, shown, held, onState, onFullscreen }, ref) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<WebviewTag | null>(null)
   /** 網頁建立好、可以呼叫它的方法 */
@@ -65,6 +70,7 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
   /** 目前顯示的是載入失敗；重新載入要用 loadURL */
   const failed = useRef(false)
   const progress = useRef<Progress | null>(null)
+  const startAt = useRef(start)
   const latest = useRef({ onState, onFullscreen, held })
   latest.current = { onState, onFullscreen, held }
 
@@ -158,6 +164,10 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
           } else if (e.channel === 'mv:report') {
             const r = e.args[0] as WebReport
             progress.current = r.progress
+            if (r.found && startAt.current !== undefined) {
+              view.send('mv:resume', startAt.current, false)
+              startAt.current = undefined
+            }
             report({ video: r.found })
           }
         }
@@ -200,7 +210,8 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
         const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), EXIT_FULLSCREEN_MS))
         return (await Promise.race([exit, timeout])) === true
       },
-      getProgress: () => progress.current
+      getProgress: () => progress.current,
+      resume: (at) => call((v) => v.send('mv:resume', at.seconds, at.live))
     }
   })
 

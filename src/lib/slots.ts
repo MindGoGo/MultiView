@@ -39,11 +39,14 @@ export interface Source {
   pageAdblock?: boolean
   /** 循環播放：播完後從頭再播（R174）。跟著來源移動和保存；放入新的網址時關閉 */
   loop?: boolean
+  /** 從網頁模式開啟時，來自哪個分頁（R184）；換成別的影片時清掉，不保存 */
+  web?: WebOrigin
   /** 重新載入的次數（R175）：改變時重新建立播放器，id 與這一格的設定不變。不保存 */
   reloads?: number
 }
 
 export type { Quality } from './quality'
+import type { WebOrigin } from './webOrigin'
 import type { Quality } from './quality'
 
 export type Slots = (Source | null)[]

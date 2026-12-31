@@ -24,7 +24,7 @@ export interface WinState {
 export type BrowseEvent =
   | { type: 'key'; action: BrowseAction }
   | { type: 'tab'; url: string; opener: number; background: boolean }
-  | { type: 'cell'; url: string }
+  | { type: 'cell'; url: string; opener: number }
 
 const api = {
   getView: (): Promise<ViewSettings> => ipcRenderer.invoke('settings:getView'),
