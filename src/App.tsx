@@ -768,8 +768,11 @@ export default function App({ initial }: { initial: ViewSettings }) {
   const playingCells = useRef<number[]>([])
   const showWeb = () => {
     if (mode === 'web') return
+    // 還在載入、但準備要播放的也算
+    const isPlaying = (s: Source) =>
+      statuses[s.id] === 'playing' || (statuses[s.id] === 'loading' && intents.current.get(s.id, s.autoplay, Date.now()))
     playingCells.current = slots.flatMap((s, i) =>
-      s && ((isVisible(i, shape, soloIndex) && statuses[s.id] === 'playing') || solo?.resume.includes(s.id)) ? [s.id] : []
+      s && ((isVisible(i, shape, soloIndex) && isPlaying(s)) || solo?.resume.includes(s.id)) ? [s.id] : []
     )
     // 離開單格全螢幕，但不恢復其他格子的播放（切回格子時才恢復）
     if (solo && !solo.wasFullscreen) window.multiview.exitFullscreen()
@@ -1342,6 +1345,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
           toast={toast}
           onToast={showToast}
           onOpenSettings={() => setSettingsOpen(true)}
+          shortcutsOff={settingsOpen}
         />
       )}
       {mode === 'cells' && <Toolbar

@@ -38,6 +38,8 @@ interface Props {
   toast: string | null
   onToast(message: string): void
   onOpenSettings(): void
+  /** 設定視窗開著：快捷鍵不作用（R96） */
+  shortcutsOff: boolean
 }
 
 const EMPTY: Omit<TabState, 'url' | 'title'> = { loading: false, back: false, forward: false, video: false, error: null }
@@ -53,7 +55,10 @@ export function Browser(props: Props) {
   )
   /** 網址列正在編輯的文字；沒有在編輯時為 null，顯示目前的網址 */
   const [draft, setDraft] = useState<string | null>(null)
-  const [htmlFullscreen, setHtmlFullscreen] = useState(false)
+  /** 網頁裡的影片正在全螢幕的分頁（AC-3e） */
+  const [fullscreenTab, setFullscreenTab] = useState<number | null>(null)
+  const fullscreenRef = useRef(fullscreenTab)
+  fullscreenRef.current = fullscreenTab
   const addressRef = useRef<HTMLInputElement>(null)
   const stateRef = useRef(state)
   stateRef.current = state
@@ -70,10 +75,22 @@ export function Browser(props: Props) {
     setDraft(null)
   }, [state.active])
 
-  // 切到格子時暫停所有分頁的影片（AC-1c）
+  /** 離開影片全螢幕：由網頁自己離開，視窗才會回到原本的狀態；網頁沒有回應時直接離開視窗全螢幕 */
+  const leaveFullscreen = async () => {
+    const id = fullscreenRef.current
+    if (id === null) return
+    fullscreenRef.current = null
+    setFullscreenTab(null)
+    if (!(await handles.current.get(id)?.exitFullscreen())) window.multiview.exitFullscreen()
+  }
+  // 切到其他分頁或格子時離開
   useEffect(() => {
-    if (!shown) handles.current.forEach((h) => h.pause())
-  }, [shown])
+    if (!shown || fullscreenRef.current !== state.active) void leaveFullscreen()
+  }, [shown, state.active])
+  // 用 F11 離開視窗全螢幕時，影片也一起離開
+  useEffect(() => {
+    if (!win.fullscreen) void leaveFullscreen()
+  }, [win.fullscreen])
 
   const focusAddress = () => {
     addressRef.current?.focus()
@@ -90,7 +107,9 @@ export function Browser(props: Props) {
     add(HOME_URL)
     setTimeout(focusAddress, 0)
   }
-  const close = (id: number) => {
+  const close = async (id: number) => {
+    // 關掉後就不能請網頁離開全螢幕，所以先離開
+    if (fullscreenRef.current === id) await leaveFullscreen()
     props.onState((s) => closeTab(s, id))
     setLive(({ [id]: _, ...rest }) => rest)
   }
@@ -105,18 +124,19 @@ export function Browser(props: Props) {
 
   const run = (action: BrowseAction) => {
     if (action === 'new') newTab()
-    else if (action === 'close') close(stateRef.current.active)
+    else if (action === 'close') void close(stateRef.current.active)
     else if (action === 'next' || action === 'prev') props.onState((s) => cycleTab(s, action === 'next' ? 1 : -1))
     else if (action === 'address') focusAddress()
     else active()?.[action]()
   }
-  const latest = useRef({ run, add, onOpenInCell: props.onOpenInCell })
-  latest.current = { run, add, onOpenInCell: props.onOpenInCell }
+  const latest = useRef({ run, add, onOpenInCell: props.onOpenInCell, shortcutsOff: props.shortcutsOff })
+  latest.current = { run, add, onOpenInCell: props.onOpenInCell, shortcutsOff: props.shortcutsOff }
   useEffect(
     () =>
       window.multiview.onBrowse((e) => {
-        if (e.type === 'key') latest.current.run(e.action)
-        else if (e.type === 'cell') latest.current.onOpenInCell(e.url, null)
+        if (e.type === 'key') {
+          if (!latest.current.shortcutsOff) latest.current.run(e.action)
+        } else if (e.type === 'cell') latest.current.onOpenInCell(e.url, null)
         else {
           const opener = [...handles.current].find(([, h]) => h.webContentsId() === e.opener)?.[0]
           latest.current.add(e.url, { after: opener, background: e.background })
@@ -136,7 +156,7 @@ export function Browser(props: Props) {
 
   const canOpen = now.video || youtubeVideoId(tab.url) !== null
   return (
-    <div className={`browser ${htmlFullscreen ? 'html-fullscreen' : ''}`} style={{ visibility: shown ? 'visible' : 'hidden' }}>
+    <div className={`browser ${fullscreenTab === tab.id ? 'html-fullscreen' : ''}`} style={{ visibility: shown ? 'visible' : 'hidden' }}>
       <div className="browser-tabs">
         <ModeSwitch mode="web" onMode={props.onCells} />
         <div className="tab-list" role="tablist">
@@ -149,7 +169,7 @@ export function Browser(props: Props) {
               title={t.title || t.url}
               onClick={() => props.onState((s) => ({ ...s, active: t.id }))}
               // 按滑鼠中鍵關閉
-              onAuxClick={(e) => e.button === 1 && close(t.id)}
+              onAuxClick={(e) => e.button === 1 && void close(t.id)}
             >
               <span className="browser-tab-title">{t.title || siteOf(t.url) || t.url}</span>
               <button
@@ -157,7 +177,7 @@ export function Browser(props: Props) {
                 title="關閉分頁（Ctrl+W）"
                 onClick={(e) => {
                   e.stopPropagation()
-                  close(t.id)
+                  void close(t.id)
                 }}
               >
                 <CloseIcon size={10} />
@@ -168,7 +188,7 @@ export function Browser(props: Props) {
         <button className="tb-btn" title="新分頁（Ctrl+T）" aria-label="新分頁" onClick={newTab}>
           <PlusIcon />
         </button>
-        <div className="browser-drag">{toast && <span className="toast">{toast}</span>}</div>
+        <div className="browser-drag" />
         <button
           className="tb-btn"
           title={win.fullscreen ? '離開全螢幕 (F11)' : '全螢幕 (F11)'}
@@ -248,6 +268,7 @@ export function Browser(props: Props) {
         )}
       </div>
       <div className="browser-pages">
+        {toast && <div className="browser-toast">{toast}</div>}
         {state.tabs
           .filter((t) => !asleep.has(t.id))
           .map((t) => (
@@ -259,8 +280,15 @@ export function Browser(props: Props) {
               }}
               url={t.url}
               shown={shown && t.id === tab.id}
-              muted={!shown}
-              onFullscreen={setHtmlFullscreen}
+              held={!shown}
+              onFullscreen={(on, crashed) => {
+                if (on) setFullscreenTab(t.id)
+                else if (fullscreenRef.current === t.id) {
+                  setFullscreenTab(null)
+                  // 網頁當掉時不會自己離開視窗全螢幕
+                  if (crashed) window.multiview.exitFullscreen()
+                }
+              }}
               onState={({ url, title, ...rest }) => {
                 if (url !== undefined) props.onState((s) => updateTab(s, t.id, { url }))
                 if (title !== undefined) props.onState((s) => updateTab(s, t.id, { title }))

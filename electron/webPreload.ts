@@ -207,7 +207,12 @@ function watchVideo(v: HTMLVideoElement) {
   watched.add(v)
   for (const type of ['play', 'pause', 'playing', 'waiting', 'ended', 'emptied', 'loadedmetadata', 'seeked'])
     v.addEventListener(type, scheduleScan)
+  if (state.hold && !v.paused) v.pause()
   v.addEventListener('play', () => {
+    if (state.hold) {
+      v.pause()
+      return
+    }
     // 暫停中切到網頁：網站自己開始播放的當下就暫停，不等下一次回報（R75）
     if (state.pauseOnStart && !startPaused && (v === leafVideo || !leafVideo)) {
       startPaused = true
@@ -438,10 +443,19 @@ function seekLeaf(seconds: number) {
   else pathFrame(best)?.contentWindow?.postMessage({ [MARK]: 'seek', seconds }, '*')
 }
 
-/** 暫停主要影片一次（R179：切到格子、用格子開啟） */
-function pauseLeaf() {
-  if (leafVideo) leafVideo.pause()
-  else pathFrame(best)?.contentWindow?.postMessage({ [MARK]: 'pause' }, '*')
+/** 暫停這個框架和同網域子框架裡所有的影片（R177 AC-1c）；跨網域的子框架收到狀態後自己暫停 */
+function pauseAll(doc: Document = document) {
+  const targets: Target[] = []
+  collect(doc, targets)
+  for (const el of targets) {
+    if (isVideo(el)) {
+      watchVideo(el)
+      el.pause()
+    } else {
+      const inner = inlineDoc(el)
+      if (inner) pauseAll(inner)
+    }
+  }
 }
 
 function httpStatus(): number | null {
@@ -494,6 +508,7 @@ function setState(next: WebState, nextOnPath: boolean) {
     applyStyles()
     syncLeaf()
     if (leafVideo) applyControl(leafVideo)
+    if (state.hold) pauseAll()
     broadcast()
     scheduleScan()
   }
@@ -546,8 +561,6 @@ function onMessage(e: MessageEvent) {
     setState(d.state as WebState, d.onPath === true)
   } else if (d[MARK] === 'seek' && !isTop && e.currentTarget === window && isAncestor(source) && onPath) {
     seekLeaf(Number(d.seconds))
-  } else if (d[MARK] === 'pause' && !isTop && e.currentTarget === window && isAncestor(source) && onPath) {
-    pauseLeaf()
   }
 }
 window.addEventListener('message', onMessage)
@@ -558,7 +571,6 @@ if (isTop) {
     seekLeaf(seconds)
     scheduleScan()
   })
-  ipcRenderer.on('mv:pause', pauseLeaf)
   // 網頁重新載入後狀態會遺失，向程式要一次
   ipcRenderer.sendToHost('mv:hello')
 }

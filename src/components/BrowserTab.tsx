@@ -4,6 +4,7 @@ import type { WebviewTag } from 'electron'
 import { WEB_PARTITION, type WebReport, type WebState } from '../players/webTypes'
 import { isLoadFailure } from '../lib/webErrors'
 import type { Progress } from '../lib/progress'
+import { isHttpUrl } from '../lib/addressBar'
 
 export interface TabState {
   url: string
@@ -26,8 +27,8 @@ export interface TabHandle {
   reload(): void
   stop(): void
   focus(): void
-  /** 暫停網頁裡的主要影片（切到格子時） */
-  pause(): void
+  /** 離開網頁裡影片的全螢幕；網頁沒有回應時為 false */
+  exitFullscreen(): Promise<boolean>
   getProgress(): Progress | null
 }
 
@@ -35,25 +36,37 @@ interface Props {
   url: string
   /** 目前的分頁，而且正在網頁模式 */
   shown: boolean
-  /** 在格子模式：所有分頁靜音 */
-  muted: boolean
+  /** 在格子模式：暫停並靜音 */
+  held: boolean
   onState(patch: Partial<TabState>): void
   /** 網頁裡的影片進入、離開全螢幕（AC-3e） */
-  onFullscreen(on: boolean): void
+  onFullscreen(on: boolean, crashed?: boolean): void
 }
 
-const OBSERVE: WebState = { v: 1, mode: 'page', intent: 'play', volume: 100, muted: false, observe: true }
+const EXIT_FULLSCREEN_MS = 500
 
-export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url, shown, muted, onState, onFullscreen }, ref) {
+const stateOf = (held: boolean): WebState => ({
+  v: held ? 2 : 1,
+  mode: 'page',
+  intent: 'play',
+  volume: 100,
+  muted: false,
+  observe: true,
+  hold: held
+})
+
+export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url, shown, held, onState, onFullscreen }, ref) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<WebviewTag | null>(null)
   /** 網頁建立好、可以呼叫它的方法 */
   const ready = useRef(false)
   /** 要開啟的網址；網頁建立好之前先記著 */
   const wanted = useRef(url)
+  /** 目前顯示的是載入失敗；重新載入要用 loadURL */
+  const failed = useRef(false)
   const progress = useRef<Progress | null>(null)
-  const latest = useRef({ onState, onFullscreen, muted })
-  latest.current = { onState, onFullscreen, muted }
+  const latest = useRef({ onState, onFullscreen, held })
+  latest.current = { onState, onFullscreen, held }
 
   const load = (next: string) => {
     wanted.current = next
@@ -90,7 +103,7 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
       [
         'dom-ready',
         () => {
-          view.setAudioMuted(latest.current.muted)
+          view.setAudioMuted(latest.current.held)
           if (started) return
           started = true
           void window.multiview.initWeb(view.getWebContentsId(), { adblock: true, browse: true }).then(() => {
@@ -107,6 +120,7 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
         (e: Electron.DidStartNavigationEvent) => {
           if (!e.isMainFrame || e.isInPlace || e.url === 'about:blank') return
           progress.current = null
+          failed.current = false
           report({ video: false, error: null })
         }
       ],
@@ -116,16 +130,27 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
       [
         'did-fail-load',
         (e: Electron.DidFailLoadEvent) => {
-          if (isLoadFailure(e.errorCode, e.isMainFrame)) report({ error: e.errorDescription || `錯誤 ${e.errorCode}`, loading: false })
+          if (!isLoadFailure(e.errorCode, e.isMainFrame)) return
+          failed.current = true
+          // 重新載入的是失敗的這一頁，不是上一頁
+          if (isHttpUrl(e.validatedURL)) wanted.current = e.validatedURL
+          report({ url: wanted.current, error: e.errorDescription || `錯誤 ${e.errorCode}`, loading: false })
         }
       ],
-      ['render-process-gone', () => report({ error: '網頁已停止運作', loading: false, video: false })],
+      [
+        'render-process-gone',
+        () => {
+          failed.current = true
+          report({ error: '網頁已停止運作', loading: false, video: false })
+          latest.current.onFullscreen(false, true)
+        }
+      ],
       ['enter-html-full-screen', () => latest.current.onFullscreen(true)],
       ['leave-html-full-screen', () => latest.current.onFullscreen(false)],
       [
         'ipc-message',
         (e: Electron.IpcMessageEvent) => {
-          if (e.channel === 'mv:hello') view.send('mv:state', OBSERVE)
+          if (e.channel === 'mv:hello') view.send('mv:state', stateOf(latest.current.held))
           else if (e.channel === 'mv:nav') {
             // 滑鼠的上一頁、下一頁側鍵
             if (e.args[0] === true) view.goBack()
@@ -150,8 +175,10 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
   }, [])
 
   useEffect(() => {
-    if (ready.current) viewRef.current?.setAudioMuted(muted)
-  }, [muted])
+    if (!ready.current) return
+    viewRef.current?.setAudioMuted(held)
+    viewRef.current?.send('mv:state', stateOf(held))
+  }, [held])
 
   useImperativeHandle(ref, () => {
     const call = (fn: (v: WebviewTag) => void) => {
@@ -162,11 +189,17 @@ export const BrowserTab = forwardRef<TabHandle, Props>(function BrowserTab({ url
       navigate: load,
       back: () => call((v) => v.canGoBack() && v.goBack()),
       forward: () => call((v) => v.canGoForward() && v.goForward()),
-      // 用 loadURL 才能在載入失敗後重新載入同一個網址；一般情況用重新整理，保留捲動位置
-      reload: () => call((v) => (v.getURL() === wanted.current ? v.reload() : load(wanted.current))),
+      // 載入失敗後用 loadURL 重新載入；一般情況用重新整理，保留捲動位置
+      reload: () => call((v) => (failed.current ? load(wanted.current) : v.reload())),
       stop: () => call((v) => v.stop()),
       focus: () => call((v) => v.focus()),
-      pause: () => call((v) => v.send('mv:pause')),
+      exitFullscreen: async () => {
+        const view = viewRef.current
+        if (!ready.current || !view) return false
+        const exit = view.executeJavaScript('document.exitFullscreen().then(() => true, () => true)').catch(() => false)
+        const timeout = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), EXIT_FULLSCREEN_MS))
+        return (await Promise.race([exit, timeout])) === true
+      },
       getProgress: () => progress.current
     }
   })

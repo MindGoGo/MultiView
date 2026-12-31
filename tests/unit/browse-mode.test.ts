@@ -89,6 +89,10 @@ describe('分頁（AC-3a、AC-3c）', () => {
       active: 0
     })
     expect(normalizeTabs({ tabs: Array(50).fill({ url: 'https://a.com/' }) }).tabs).toHaveLength(MAX_TABS)
+    // 目前的分頁跟著原本那一個，不會因為前面的被去掉而錯位
+    const mixed = [{ url: 'blob:https://a.com/1' }, { url: 'https://b.com/' }, { url: 'https://c.com/' }]
+    expect(normalizeTabs({ tabs: mixed, active: 1 }).active).toBe(0)
+    expect(normalizeTabs({ tabs: mixed, active: 2 }).active).toBe(1)
     for (const bad of [null, 1, {}, { tabs: 'x' }]) expect(normalizeTabs(bad).tabs[0].url).toBe(HOME_URL)
   })
 })
@@ -96,17 +100,24 @@ describe('分頁（AC-3a、AC-3c）', () => {
 it('新視窗只在使用者操作後開，每次操作最多一個（AC-3b）', () => {
   const g = createPopupGate()
   expect(g.allow(0)).toBe(false)
-  g.gesture(1000)
+  g.press(1000)
   expect(g.allow(1000 + POPUP_GESTURE_MS)).toBe(true)
-  expect(g.allow(1001)).toBe(false)
-  g.gesture(5000)
+  // 同一次操作的放開不再給一次
+  g.release(1100)
+  expect(g.allow(1101)).toBe(false)
+  // 按住很久才放開仍然能開一個
+  g.press(3000)
+  g.release(4800)
+  expect(g.allow(4850)).toBe(true)
+  expect(g.allow(4851)).toBe(false)
+  g.press(5000)
   expect(g.allow(5001 + POPUP_GESTURE_MS)).toBe(false)
 })
 
 it('快捷鍵（AC-3d）', () => {
   const k = (key: string, mods = '') =>
     browseShortcut({ key, control: mods.includes('c'), alt: mods.includes('a'), shift: mods.includes('s') })
-  expect([k('t', 'c'), k('W', 'c'), k('l', 'c'), k('r', 'c'), k('F5')]).toEqual(['new', 'close', 'address', 'reload', 'reload'])
+  expect([k('t', 'c'), k('W', 'c'), k('l', 'c'), k('r', 'c'), k('F5'), k('R', 'cs')]).toEqual(['new', 'close', 'address', 'reload', 'reload', 'reload'])
   expect([k('Tab', 'c'), k('Tab', 'cs'), k('ArrowLeft', 'a'), k('ArrowRight', 'a')]).toEqual(['next', 'prev', 'back', 'forward'])
   // 一般打字與 AltGr（Ctrl+Alt）不攔
   expect([k('t'), k(' '), k('Tab'), k('ArrowLeft'), k('l', 'ca'), k('t', 'cs')]).toEqual(Array(6).fill(null))

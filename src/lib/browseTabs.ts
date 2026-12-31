@@ -69,15 +69,18 @@ export const DEFAULT_TABS: SavedTabs = { tabs: [{ url: HOME_URL, title: '' }], a
 export function normalizeTabs(raw: unknown): SavedTabs {
   const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   const list: unknown[] = Array.isArray(obj.tabs) ? obj.tabs : []
-  const tabs = list
-    .flatMap((t) => {
-      const { url, title } = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>
-      return isHttpUrl(url) ? [{ url, title: typeof title === 'string' ? title.slice(0, 300) : '' }] : []
-    })
-    .slice(0, MAX_TABS)
+  const savedActive = Number.isInteger(obj.active) ? (obj.active as number) : 0
+  const tabs: SavedTabs['tabs'] = []
+  /** 去掉不合法的分頁後，原本目前的分頁移到哪裡 */
+  let active = 0
+  list.forEach((t, i) => {
+    const { url, title } = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>
+    if (!isHttpUrl(url) || tabs.length >= MAX_TABS) return
+    if (i <= savedActive) active = tabs.length
+    tabs.push({ url, title: typeof title === 'string' ? title.slice(0, 300) : '' })
+  })
   if (tabs.length === 0) return { ...DEFAULT_TABS }
-  const active = Number.isInteger(obj.active) ? (obj.active as number) : 0
-  return { tabs, active: Math.min(Math.max(active, 0), tabs.length - 1) }
+  return { tabs, active }
 }
 
 export function restoreTabs(saved: SavedTabs): BrowseTabs {
@@ -92,14 +95,24 @@ export const saveTabs = (s: BrowseTabs): SavedTabs => ({
 
 /** 網頁操作後這麼久以內要開的新視窗才開成分頁（R178 AC-3b） */
 export const POPUP_GESTURE_MS = 1000
-/** 每次操作最多開一個新分頁 */
+/** 每次操作（按下到放開）最多開一個新分頁 */
 export function createPopupGate() {
   let at = -Infinity
+  let used = false
   return {
-    gesture: (now: number) => void (at = now),
+    /** 按下滑鼠或按鍵：新的一次操作 */
+    press: (now: number) => {
+      at = now
+      used = false
+    },
+    /** 放開：同一次操作；按住很久才放開時，從放開起重新計時 */
+    release: (now: number) => {
+      if (!used) at = now
+    },
     allow: (now: number) => {
       const ok = now - at <= POPUP_GESTURE_MS
       at = -Infinity
+      if (ok) used = true
       return ok
     }
   }

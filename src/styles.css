@@ -326,6 +326,20 @@ button.active {
   min-height: 0;
 }
 
+.browser-toast {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 1;
+  max-width: 80%;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(16, 16, 18, 0.92);
+  color: #ffd166;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .browser-page {
   position: absolute;
   inset: 0;

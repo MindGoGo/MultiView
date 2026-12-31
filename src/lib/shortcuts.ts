@@ -39,7 +39,8 @@ export function browseShortcut(e: { key: string; control: boolean; alt: boolean;
   const key = e.key.toLowerCase()
   if (e.control && !e.alt) {
     if (key === 'tab') return e.shift ? 'prev' : 'next'
-    if (e.shift) return null
+    // Ctrl+Shift+R 也當作重新整理，否則會觸發 Electron 預設選單，重新載入整個程式
+    if (e.shift) return key === 'r' ? 'reload' : null
     return ({ t: 'new', w: 'close', l: 'address', r: 'reload' } as Record<string, BrowseAction>)[key] ?? null
   }
   if (e.alt && !e.control && !e.shift) return key === 'arrowleft' ? 'back' : key === 'arrowright' ? 'forward' : null

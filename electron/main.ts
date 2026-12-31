@@ -676,8 +676,11 @@ function attachWebGuest(guest: Electron.WebContents) {
   // 網頁要開新視窗一律擋下（R14 AC3）；網頁模式的分頁在使用者操作後改開新分頁（R178 AC-3b）
   const popups = createPopupGate()
   guest.on('input-event', (_, input) => {
-    if (input.type === 'mouseUp' || input.type === 'mouseDown' || input.type === 'keyDown' || input.type === 'rawKeyDown')
-      popups.gesture(Date.now())
+    if (input.type === 'mouseUp') popups.release(Date.now())
+    else if (input.type === 'mouseDown') popups.press(Date.now())
+    // 按住按鍵的重複輸入不算新的操作
+    else if ((input.type === 'keyDown' || input.type === 'rawKeyDown') && !input.modifiers?.some((m) => m.toLowerCase() === 'isautorepeat'))
+      popups.press(Date.now())
   })
   guest.setWindowOpenHandler(({ url, disposition }) => {
     if (browseIds.has(id) && isHttpUrl(url) && popups.allow(Date.now()))

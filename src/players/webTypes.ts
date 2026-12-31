@@ -29,6 +29,8 @@ export interface WebState {
   section?: CompanionSection
   /** 網頁模式的分頁（R179）：只回報影片，不改變它的音量、播放或暫停 */
   observe?: boolean
+  /** 切到格子時（R177 AC-1c）：暫停網頁裡所有的影片，期間開始播放的也暫停 */
+  hold?: boolean
 }
 
 /** 小視窗影片網頁顯示的區域（R79、R80） */

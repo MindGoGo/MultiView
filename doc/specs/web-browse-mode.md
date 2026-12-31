@@ -1,6 +1,6 @@
 # 網頁模式 規格
 
-狀態：Review
+狀態：完成（待 Windows 手動驗收）
 
 - 功能代號：`web-browse-mode`
 - 最後更新：2026-12-31
@@ -107,7 +107,7 @@ AC 編號沿用需求確認時的編號；AC-10、AC-11 是寫規格時新增。
 ### 5.3 偵測程式的「只觀察」模式
 現在的偵測程式找到主要影片時，會套用音量並依播放意圖自動播放或暫停（R15）。用在一般瀏覽會讓網頁上的影片自己播放，或蓋掉使用者在網站上調整的音量。
 
-`WebState` 新增 `observe?: boolean`：為真時只回報，不改變影片。程式只在切到格子、用格子開啟時送一次暫停（新增一次性的 `mv:pause` 訊息）。
+`WebState` 新增 `observe?: boolean`：為真時只回報，不改變影片。切到格子時（包括用格子開啟）改送 `hold?: boolean`：暫停網頁裡所有的影片，期間開始播放的也暫停，回到網頁模式才解除。
 
 ### 5.4 防追蹤
 ```mermaid
@@ -143,7 +143,7 @@ flowchart TD
 | `src/lib/browseTabs.ts`、`addressBar.ts`、`tracking.ts`（新） | 分頁操作、網址或搜尋的判斷、第三方與例外判斷 |
 | `src/App.tsx`、`Grid.tsx`、`Toolbar.tsx`、`styles.css` | 模式切換、用格子開啟 |
 | `src/lib/settings.ts`、`shortcuts.ts`、`pageMenu.ts`、`links.ts` | 新設定、快捷鍵、右鍵選單、連結轉成格子的網址 |
-| `src/players/webTypes.ts`、`electron/webPreload.ts` | 只觀察模式、`mv:pause` |
+| `src/players/webTypes.ts`、`electron/webPreload.ts` | 只觀察模式（`observe`）、暫停（`hold`） |
 | `electron/main.ts`、`preload.ts`、`adblock.ts` | 新視窗、右鍵選單、權限、cookie |
 | `README.md`、`doc/features/web-browse-mode.md`（新）、`tests/manual/web-browse-mode.md`（新） | 第三方元件授權（EasyPrivacy 與 EasyList 相同）、使用說明、手動驗收 |
 | `resources/easyprivacy.txt`（新）、`easylist.txt`、`scripts/update-easylist.mjs`、`package.json`、`.github/workflows/desktop.yml` | 清單的更新、打包與檢查 |
@@ -170,8 +170,24 @@ flowchart TD
 | 5.3 | 偵測程式會自動播放、改音量，不適合一般瀏覽 | 新增只觀察模式 |
 | R181 | 網頁權限目前全部自動允許 | 新增 AC-10、AC-11 |
 
+## 9. 測試與審查紀錄（2026-12-31）
+
+標示 E 的項目用真的 Electron（Linux、xvfb）搭配本機 HTTPS 測試網站執行，腳本沒有放進專案。單元測試在 `tests/unit/browse-mode.test.ts`。還沒驗證：Windows、真的 YouTube 與直播、登入、右鍵選單點選後的動作、下載，見 `tests/manual/web-browse-mode.md`。
+
+獨立審查後修正：
+- 影片全螢幕中關閉、切換分頁或網頁當掉時，離開全螢幕並恢復標籤列
+- 載入失敗後，網址列與「重新載入」用失敗的網址
+- 一次點擊（按下到放開）只開一個新分頁
+- 提示改成浮在網頁上方
+- 切到網頁時還在載入、準備播放的格子，切回來也會播放
+- YouTube 還沒就緒就切到網頁時，就緒後不會自己播放
+- 切到格子時暫停網頁裡所有的影片
+- 設定視窗開著時網頁模式的快捷鍵不作用；Ctrl+Shift+R 當作重新整理
+- 還原分頁時去掉不合法的分頁後，目前的分頁不會錯位
+
 ## 變更紀錄
 
 | 日期 | 變更 | 原因 |
 |---|---|---|
+| 2026-12-31 | 依審查修正；5.3 的一次性暫停改成 `hold` | 只暫停主要影片時，其他影片會在背景繼續播放 |
 | 2026-12-31 | 初版 | 使用者需求；呈現方式、分頁、影片開啟、防追蹤、分兩階段、DuckDuckGo 由使用者選定 |
