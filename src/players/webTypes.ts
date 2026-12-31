@@ -27,6 +27,8 @@ export interface WebState {
    * 推薦和留言共用一個網頁，切換分頁時只換顯示的區域
    */
   section?: CompanionSection
+  /** 網頁模式的分頁（R179）：只回報影片，不改變它的音量、播放或暫停 */
+  observe?: boolean
 }
 
 /** 小視窗影片網頁顯示的區域（R79、R80） */

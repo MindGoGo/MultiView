@@ -10,6 +10,8 @@ import { BRIGHTNESS_DEFAULT, normalizeBrightness } from './brightness'
 import { DEFAULT_COMPANION, normalizeCompanion, type CompanionWindowState } from './companion'
 import { DEFAULT_METHODS, normalizeMethods, normalizeWebMethod, type WebMethod, type YouTubeMethods } from './ytdlp'
 import { normalizeVolume } from './volume'
+import { DEFAULT_TABS, normalizeTabs, type SavedTabs } from './browseTabs'
+import { normalizeShieldOff } from './tracking'
 import { DEFAULT_LOGIN_BROWSER, normalizeLoginBrowser, type LoginBrowser } from './googleLogin'
 import { DEFAULT_SPONSOR_BLOCK, normalizeSponsorBlock, type SponsorBlockSettings } from './sponsorBlock'
 
@@ -75,7 +77,15 @@ export interface ViewSettings {
   sponsorBlock: SponsorBlockSettings
   /** 登入 Google 用的瀏覽器（R168）；舊的設定檔沒有時是 Edge */
   loginBrowser: LoginBrowser
+  /** 上次的畫面：格子或網頁（R177）；桌面版自己的欄位，舊的設定檔沒有時是格子 */
+  mode: AppMode
+  /** 網頁模式的分頁（R178）；舊的設定檔沒有時是一個首頁分頁 */
+  browseTabs: SavedTabs
+  /** 關閉阻擋的網站（可註冊網域，R180）；舊的設定檔沒有時是空的 */
+  shieldOff: string[]
 }
+
+export type AppMode = 'cells' | 'web'
 
 export interface Settings extends ViewSettings {
   version: 1
@@ -104,7 +114,10 @@ export function defaultSettings(): Settings {
     cellClick: { ...DEFAULT_CELL_CLICK },
     audioIndicator: { ...DEFAULT_AUDIO_INDICATOR },
     sponsorBlock: { ...DEFAULT_SPONSOR_BLOCK, categories: [...DEFAULT_SPONSOR_BLOCK.categories] },
-    loginBrowser: DEFAULT_LOGIN_BROWSER
+    loginBrowser: DEFAULT_LOGIN_BROWSER,
+    mode: 'cells',
+    browseTabs: { ...DEFAULT_TABS },
+    shieldOff: []
   }
 }
 
@@ -200,7 +213,10 @@ export function normalizeView(raw: unknown): ViewSettings {
     cellClick: normalizeCellClick(obj.cellClick),
     audioIndicator: normalizeAudioIndicator(obj.audioIndicator),
     sponsorBlock: normalizeSponsorBlock(obj.sponsorBlock),
-    loginBrowser: normalizeLoginBrowser(obj.loginBrowser)
+    loginBrowser: normalizeLoginBrowser(obj.loginBrowser),
+    mode: obj.mode === 'web' ? 'web' : 'cells',
+    browseTabs: normalizeTabs(obj.browseTabs),
+    shieldOff: normalizeShieldOff(obj.shieldOff)
   }
 }
 

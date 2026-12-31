@@ -179,6 +179,7 @@ function syncLeaf() {
 }
 
 function applyControl(v: HTMLVideoElement) {
+  if (state.observe) return
   v.volume = Math.min(Math.max(state.volume, 0), 100) / 100
   if (!state.muted) v.muted = false
   if (state.intent === 'pause') {
@@ -437,6 +438,12 @@ function seekLeaf(seconds: number) {
   else pathFrame(best)?.contentWindow?.postMessage({ [MARK]: 'seek', seconds }, '*')
 }
 
+/** 暫停主要影片一次（R179：切到格子、用格子開啟） */
+function pauseLeaf() {
+  if (leafVideo) leafVideo.pause()
+  else pathFrame(best)?.contentWindow?.postMessage({ [MARK]: 'pause' }, '*')
+}
+
 function httpStatus(): number | null {
   const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   return nav?.responseStatus || null
@@ -539,6 +546,8 @@ function onMessage(e: MessageEvent) {
     setState(d.state as WebState, d.onPath === true)
   } else if (d[MARK] === 'seek' && !isTop && e.currentTarget === window && isAncestor(source) && onPath) {
     seekLeaf(Number(d.seconds))
+  } else if (d[MARK] === 'pause' && !isTop && e.currentTarget === window && isAncestor(source) && onPath) {
+    pauseLeaf()
   }
 }
 window.addEventListener('message', onMessage)
@@ -549,6 +558,7 @@ if (isTop) {
     seekLeaf(seconds)
     scheduleScan()
   })
+  ipcRenderer.on('mv:pause', pauseLeaf)
   // 網頁重新載入後狀態會遺失，向程式要一次
   ipcRenderer.sendToHost('mv:hello')
 }

@@ -38,6 +38,8 @@ export function rectStyle(r: FracRect): CSSProperties {
 }
 
 interface Props {
+  /** 網頁模式中（R177）：格子保留但不顯示，所有來源當作隱藏的來源 */
+  hidden: boolean
   /** 固定版型的代號，或自訂版型的切割樹（R170） */
   layout: LayoutId | LayoutNode
   /** 固定版型的比例（自訂版型的比例在切割樹裡） */
@@ -191,9 +193,9 @@ export function Grid(props: Props) {
     .sort((a, b) => a.source.id - b.source.id)
 
   return (
-    <div className="grid" ref={gridRef}>
+    <div className="grid" ref={gridRef} style={props.hidden ? { visibility: 'hidden' } : undefined}>
       {placed.map(({ source, index, parked }) => {
-        const visible = !parked && isVisible(index, layout, solo)
+        const visible = !props.hidden && !parked && isVisible(index, layout, solo)
         const common = {
           ref: (h: PlayerHandle | null) => props.registerPlayer(source.id, h),
           muted: source.muted || parked,

@@ -1,0 +1,285 @@
+// 網頁模式（R177–R180）：標籤列、網址列與分頁
+import { useEffect, useRef, useState } from 'react'
+import type { WinState } from '../../electron/preload'
+import { HOME_URL, resolveAddress } from '../lib/addressBar'
+import { closeTab, cycleTab, MAX_TABS, openTab, updateTab, type BrowseTabs } from '../lib/browseTabs'
+import { youtubeVideoId } from '../lib/links'
+import { resumePosition } from '../lib/progress'
+import { siteOf } from '../lib/tracking'
+import type { BrowseAction } from '../lib/shortcuts'
+import { BrowserTab, type TabHandle, type TabState } from './BrowserTab'
+import { ModeSwitch } from './Toolbar'
+import {
+  BackIcon,
+  CloseIcon,
+  ExitFullscreenIcon,
+  ForwardIcon,
+  FullscreenIcon,
+  GearIcon,
+  HomeIcon,
+  MinimizeIcon,
+  PlusIcon,
+  RefreshIcon,
+  ShieldIcon
+} from './icons'
+
+interface Props {
+  /** 正在網頁模式；false 時保留網頁但不顯示 */
+  shown: boolean
+  win: WinState
+  state: BrowseTabs
+  onState(fn: (s: BrowseTabs) => BrowseTabs): void
+  onCells(): void
+  /** 用格子開啟；position 是要接續的秒數，null 時從頭（直播從最新） */
+  onOpenInCell(url: string, position: number | null): void
+  shieldOff: string[]
+  /** 關閉或恢復一個網站的阻擋；套用後才完成 */
+  onShield(site: string): Promise<void>
+  toast: string | null
+  onToast(message: string): void
+  onOpenSettings(): void
+}
+
+const EMPTY: Omit<TabState, 'url' | 'title'> = { loading: false, back: false, forward: false, video: false, error: null }
+
+export function Browser(props: Props) {
+  const { shown, win, state, toast } = props
+  const handles = useRef(new Map<number, TabHandle>())
+  /** 分頁的即時狀態，不保存 */
+  const [live, setLive] = useState<Record<number, typeof EMPTY>>({})
+  /** 重開程式後還原、還沒切過去的分頁：切過去才載入（AC-3c） */
+  const [asleep, setAsleep] = useState<ReadonlySet<number>>(
+    () => new Set(state.tabs.flatMap((t) => (t.id === state.active ? [] : [t.id])))
+  )
+  /** 網址列正在編輯的文字；沒有在編輯時為 null，顯示目前的網址 */
+  const [draft, setDraft] = useState<string | null>(null)
+  const [htmlFullscreen, setHtmlFullscreen] = useState(false)
+  const addressRef = useRef<HTMLInputElement>(null)
+  const stateRef = useRef(state)
+  stateRef.current = state
+
+  const tab = state.tabs.find((t) => t.id === state.active) ?? state.tabs[0]
+  const now = live[tab.id] ?? EMPTY
+  const site = siteOf(tab.url)
+  const shieldOn = !site || !props.shieldOff.includes(site)
+  const active = () => handles.current.get(stateRef.current.active)
+
+  useEffect(() => {
+    setAsleep((prev) => (prev.has(state.active) ? new Set([...prev].filter((id) => id !== state.active)) : prev))
+    document.querySelector('.browser-tab.active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    setDraft(null)
+  }, [state.active])
+
+  // 切到格子時暫停所有分頁的影片（AC-1c）
+  useEffect(() => {
+    if (!shown) handles.current.forEach((h) => h.pause())
+  }, [shown])
+
+  const focusAddress = () => {
+    addressRef.current?.focus()
+    addressRef.current?.select()
+  }
+  const add = (url: string, opts?: { after?: number; background?: boolean }) => {
+    if (stateRef.current.tabs.length >= MAX_TABS) {
+      props.onToast(`分頁最多 ${MAX_TABS} 個，請先關閉一些`)
+      return
+    }
+    props.onState((s) => openTab(s, url, opts) ?? s)
+  }
+  const newTab = () => {
+    add(HOME_URL)
+    setTimeout(focusAddress, 0)
+  }
+  const close = (id: number) => {
+    props.onState((s) => closeTab(s, id))
+    setLive(({ [id]: _, ...rest }) => rest)
+  }
+  const openInCell = () => {
+    const h = active()
+    const p = h?.getProgress() ?? null
+    props.onOpenInCell(tab.url, resumePosition(p))
+  }
+  const toggleShield = () => {
+    if (site) void props.onShield(site).then(() => active()?.reload())
+  }
+
+  const run = (action: BrowseAction) => {
+    if (action === 'new') newTab()
+    else if (action === 'close') close(stateRef.current.active)
+    else if (action === 'next' || action === 'prev') props.onState((s) => cycleTab(s, action === 'next' ? 1 : -1))
+    else if (action === 'address') focusAddress()
+    else active()?.[action]()
+  }
+  const latest = useRef({ run, add, onOpenInCell: props.onOpenInCell })
+  latest.current = { run, add, onOpenInCell: props.onOpenInCell }
+  useEffect(
+    () =>
+      window.multiview.onBrowse((e) => {
+        if (e.type === 'key') latest.current.run(e.action)
+        else if (e.type === 'cell') latest.current.onOpenInCell(e.url, null)
+        else {
+          const opener = [...handles.current].find(([, h]) => h.webContentsId() === e.opener)?.[0]
+          latest.current.add(e.url, { after: opener, background: e.background })
+        }
+      }),
+    []
+  )
+
+  const submit = () => {
+    const url = resolveAddress(draft ?? tab.url)
+    if (!url) return
+    setDraft(null)
+    addressRef.current?.blur()
+    active()?.navigate(url)
+    active()?.focus()
+  }
+
+  const canOpen = now.video || youtubeVideoId(tab.url) !== null
+  return (
+    <div className={`browser ${htmlFullscreen ? 'html-fullscreen' : ''}`} style={{ visibility: shown ? 'visible' : 'hidden' }}>
+      <div className="browser-tabs">
+        <ModeSwitch mode="web" onMode={props.onCells} />
+        <div className="tab-list" role="tablist">
+          {state.tabs.map((t) => (
+            <div
+              key={t.id}
+              role="tab"
+              aria-selected={t.id === tab.id}
+              className={`browser-tab ${t.id === tab.id ? 'active' : ''}`}
+              title={t.title || t.url}
+              onClick={() => props.onState((s) => ({ ...s, active: t.id }))}
+              // 按滑鼠中鍵關閉
+              onAuxClick={(e) => e.button === 1 && close(t.id)}
+            >
+              <span className="browser-tab-title">{t.title || siteOf(t.url) || t.url}</span>
+              <button
+                aria-label="關閉分頁"
+                title="關閉分頁（Ctrl+W）"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  close(t.id)
+                }}
+              >
+                <CloseIcon size={10} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button className="tb-btn" title="新分頁（Ctrl+T）" aria-label="新分頁" onClick={newTab}>
+          <PlusIcon />
+        </button>
+        <div className="browser-drag">{toast && <span className="toast">{toast}</span>}</div>
+        <button
+          className="tb-btn"
+          title={win.fullscreen ? '離開全螢幕 (F11)' : '全螢幕 (F11)'}
+          aria-label={win.fullscreen ? '離開全螢幕' : '全螢幕'}
+          onClick={window.multiview.toggleFullscreen}
+        >
+          {win.fullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
+        </button>
+        <button className="tb-btn" title="設定" aria-label="設定" onClick={props.onOpenSettings}>
+          <GearIcon />
+        </button>
+        <div className="win-controls">
+          <button className="win-btn" title="最小化" aria-label="最小化" onClick={window.multiview.minimize}>
+            <MinimizeIcon />
+          </button>
+          <button className="win-btn close" title="關閉" aria-label="關閉" onClick={window.multiview.close}>
+            <CloseIcon />
+          </button>
+        </div>
+      </div>
+      <div className="browser-bar">
+        <button className="tb-btn" title="上一頁（Alt+←）" aria-label="上一頁" disabled={!now.back} onClick={() => run('back')}>
+          <BackIcon />
+        </button>
+        <button className="tb-btn" title="下一頁（Alt+→）" aria-label="下一頁" disabled={!now.forward} onClick={() => run('forward')}>
+          <ForwardIcon />
+        </button>
+        <button
+          className="tb-btn"
+          title={now.loading ? '停止載入' : '重新整理（Ctrl+R）'}
+          aria-label={now.loading ? '停止載入' : '重新整理'}
+          onClick={() => (now.loading ? active()?.stop() : run('reload'))}
+        >
+          {now.loading ? <CloseIcon /> : <RefreshIcon />}
+        </button>
+        <button className="tb-btn" title="首頁" aria-label="首頁" onClick={() => active()?.navigate(HOME_URL)}>
+          <HomeIcon />
+        </button>
+        <button
+          className={`tb-btn browser-shield ${shieldOn ? 'active' : ''}`}
+          disabled={!site}
+          aria-pressed={shieldOn}
+          aria-label="阻擋廣告與追蹤器"
+          title={
+            shieldOn
+              ? `正在阻擋廣告、追蹤器與第三方 cookie。${site ?? ''} 顯示不正常時，按一下關閉這個網站的阻擋`
+              : `${site} 的阻擋已關閉，按一下恢復`
+          }
+          onClick={toggleShield}
+        >
+          <ShieldIcon off={!shieldOn} />
+        </button>
+        <input
+          ref={addressRef}
+          className="url-input browser-address"
+          aria-label="網址或搜尋"
+          placeholder="輸入網址，或用 DuckDuckGo 搜尋"
+          spellCheck={false}
+          value={draft ?? tab.url}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => setDraft(null)}
+          onKeyDown={(e) => {
+            // 注音等輸入法選字時的 Enter 不送出
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter') submit()
+            else if (e.key === 'Escape') {
+              setDraft(null)
+              e.currentTarget.blur()
+            }
+          }}
+        />
+        {canOpen && (
+          <button className="browser-open-cell" title="在格子裡播放這部影片" onClick={openInCell}>
+            用格子開啟
+          </button>
+        )}
+      </div>
+      <div className="browser-pages">
+        {state.tabs
+          .filter((t) => !asleep.has(t.id))
+          .map((t) => (
+            <BrowserTab
+              key={t.id}
+              ref={(h) => {
+                if (h) handles.current.set(t.id, h)
+                else handles.current.delete(t.id)
+              }}
+              url={t.url}
+              shown={shown && t.id === tab.id}
+              muted={!shown}
+              onFullscreen={setHtmlFullscreen}
+              onState={({ url, title, ...rest }) => {
+                if (url !== undefined) props.onState((s) => updateTab(s, t.id, { url }))
+                if (title !== undefined) props.onState((s) => updateTab(s, t.id, { title }))
+                setLive((prev) => {
+                  const old = prev[t.id] ?? EMPTY
+                  const changed = Object.entries(rest).some(([k, v]) => old[k as 'error'] !== v)
+                  return changed ? { ...prev, [t.id]: { ...old, ...rest } } : prev
+                })
+              }}
+            />
+          ))}
+        {now.error && (
+          <div className="browser-error">
+            <div>無法載入這個網頁</div>
+            <div className="browser-error-detail">{now.error}</div>
+            <button onClick={() => run('reload')}>重新載入</button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

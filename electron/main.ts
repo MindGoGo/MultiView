@@ -4,10 +4,14 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, screen, sess
 import { createSaver, loadSettings } from './store'
 import { MIN_HEIGHT, MIN_WIDTH, resolveBounds } from './windowState'
 import { startStaticServer } from './staticServer'
-import { normalizeView, viewSettingsOf, type Settings } from '../src/lib/settings'
-import { guestKeyAction, isRepeatableKey, shortcutFor } from '../src/lib/shortcuts'
+import { normalizeView, viewSettingsOf, type AppMode, type Settings } from '../src/lib/settings'
+import { browseShortcut, guestKeyAction, isRepeatableKey, shortcutFor } from '../src/lib/shortcuts'
 import { WEB_PARTITION, type WebMode } from '../src/players/webTypes'
-import { forgetWebContents, installAdblock, loadAdblockList, setAdblockEnabled } from './adblock'
+import { forgetWebContents, installAdblock, loadAdblockList, setAdblockEnabled, setShieldOff } from './adblock'
+import { isPermissionAllowed, normalizeShieldOff } from '../src/lib/tracking'
+import { createPopupGate } from '../src/lib/browseTabs'
+import { isHttpUrl } from '../src/lib/addressBar'
+import type { BrowseEvent } from './preload'
 import { createListsSaver, loadLists } from './listsStore'
 import { normalizeLists, type Lists } from '../src/lib/lists'
 import { pageMenuItems, type PageMenuAction } from '../src/lib/pageMenu'
@@ -186,6 +190,7 @@ async function createWindow() {
 
   // 焦點在 YouTube 播放器（iframe）裡時，按鍵不會傳到畫面，在這裡攔下來轉給畫面（R9 AC3）
   win.webContents.on('before-input-event', (event, input) => {
+    if (forwardBrowseKey(event, input)) return
     if (input.type !== 'keyDown' || (input.isAutoRepeat && !isRepeatableKey(input.key))) return
     const focused = win?.webContents.focusedFrame
     if (!focused || focused === win?.webContents.mainFrame) return
@@ -635,13 +640,58 @@ ipcMain.on('win:close', () => win?.close())
 const webModes = new Map<number, WebMode>()
 ipcMain.on('web:mode', (_, id: number, mode: WebMode) => webModes.set(id, mode))
 // 網頁載入使用者的網址前，先設定這一格的廣告阻擋（R17）
-ipcMain.handle('web:init', (_, id: number, opts: { adblock: boolean }) => setAdblockEnabled(id, opts.adblock))
+ipcMain.handle('web:init', (e, id: number, opts: { adblock: boolean; browse?: boolean }) => {
+  setAdblockEnabled(id, opts.adblock)
+  if (opts.browse && e.sender === win?.webContents) browseIds.add(id)
+})
+
+// ---- 網頁模式（R177–R181） ----
+/** 網頁模式的分頁（webContents id） */
+const browseIds = new Set<number>()
+let appMode: AppMode = 'cells'
+ipcMain.on('app:mode', (e, mode: AppMode) => {
+  if (e.sender === win?.webContents) appMode = mode === 'web' ? 'web' : 'cells'
+})
+ipcMain.handle('web:shieldOff', (e, sites: unknown) => {
+  if (e.sender === win?.webContents) setShieldOff(normalizeShieldOff(sites))
+})
+const sendBrowse = (e: BrowseEvent) => win?.webContents.send('browse', e)
+/** 網頁模式的快捷鍵：先於網頁與 Electron 預設選單的快捷鍵（Ctrl+W、Ctrl+R）處理 */
+function forwardBrowseKey(event: Electron.Event, input: Electron.Input): boolean {
+  if (appMode !== 'web' || input.type !== 'keyDown') return false
+  const action = browseShortcut(input)
+  if (!action) return false
+  event.preventDefault()
+  if (!input.isAutoRepeat || action === 'next' || action === 'prev') sendBrowse({ type: 'key', action })
+  return true
+}
+/** 網頁資料區的權限（R181）：沒有設定時 Electron 會全部允許 */
+function installPermissions(ses: Electron.Session) {
+  ses.setPermissionRequestHandler((_, permission, callback) => callback(isPermissionAllowed(permission)))
+  ses.setPermissionCheckHandler((_, permission) => isPermissionAllowed(permission))
+}
 
 function attachWebGuest(guest: Electron.WebContents) {
   const id = guest.id
-  // 網頁要開新視窗一律擋下（R14 AC3）
-  guest.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // 網頁要開新視窗一律擋下（R14 AC3）；網頁模式的分頁在使用者操作後改開新分頁（R178 AC-3b）
+  const popups = createPopupGate()
+  guest.on('input-event', (_, input) => {
+    if (input.type === 'mouseUp' || input.type === 'mouseDown' || input.type === 'keyDown' || input.type === 'rawKeyDown')
+      popups.gesture(Date.now())
+  })
+  guest.setWindowOpenHandler(({ url, disposition }) => {
+    if (browseIds.has(id) && isHttpUrl(url) && popups.allow(Date.now()))
+      sendBrowse({ type: 'tab', url, opener: id, background: disposition === 'background-tab' })
+    return { action: 'deny' }
+  })
   guest.on('before-input-event', (event, input) => {
+    if (browseIds.has(id)) {
+      if (!forwardBrowseKey(event, input) && input.type === 'keyDown' && !input.isAutoRepeat && input.key === 'F11') {
+        event.preventDefault()
+        win?.webContents.send('shortcut', input.key)
+      }
+      return
+    }
     // 方向鍵按住時連續快轉、倒轉，網頁有焦點時也一樣（R51）
     if (input.type !== 'keyDown' || (input.isAutoRepeat && !isRepeatableKey(input.key))) return
     const action = guestKeyAction(input.key, webModes.get(id))
@@ -653,7 +703,8 @@ function attachWebGuest(guest: Electron.WebContents) {
   })
   // 整頁模式的右鍵選單（R27）；影片模式（包括「直接操作」）不出現
   guest.on('context-menu', (_, params) => {
-    if (webModes.get(id) !== 'page' || !win) return
+    const browse = browseIds.has(id)
+    if ((webModes.get(id) !== 'page' && !browse) || !win) return
     const nav = guest.navigationHistory
     const actions: Record<PageMenuAction, () => void> = {
       cut: () => guest.cut(),
@@ -663,13 +714,16 @@ function attachWebGuest(guest: Electron.WebContents) {
       back: () => nav.goBack(),
       forward: () => nav.goForward(),
       reload: () => guest.reload(),
-      copyLink: () => clipboard.writeText(params.linkURL)
+      copyLink: () => clipboard.writeText(params.linkURL),
+      openTab: () => sendBrowse({ type: 'tab', url: params.linkURL, opener: id, background: true }),
+      openCell: () => sendBrowse({ type: 'cell', url: params.linkURL })
     }
     const items = pageMenuItems({
       editFlags: params.editFlags,
       linkURL: params.linkURL,
       canGoBack: nav.canGoBack(),
-      canGoForward: nav.canGoForward()
+      canGoForward: nav.canGoForward(),
+      browse
     })
     Menu.buildFromTemplate(
       items.map((i) =>
@@ -679,6 +733,7 @@ function attachWebGuest(guest: Electron.WebContents) {
   })
   guest.once('destroyed', () => {
     webModes.delete(id)
+    browseIds.delete(id)
     forgetWebContents(id)
   })
 }
@@ -689,7 +744,9 @@ app.whenReady().then(() => {
   lists = loadLists(listsFile())
   listsSaver = createListsSaver(listsFile())
   loadAdblockList()
-  installAdblock(session.fromPartition(WEB_PARTITION))
+  setShieldOff(settings.shieldOff)
+  installAdblock(webSession())
+  installPermissions(webSession())
   void createWindow()
 })
 

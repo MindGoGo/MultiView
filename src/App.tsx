@@ -31,7 +31,9 @@ import { isYouTubeSite, parseSource, resolveSource } from './lib/source'
 import { focusAudio, initialMuted, muteAll, setVolume, toggleMute } from './lib/audio'
 import { controllableIndices, isPlayingStatus, toggleAllAction } from './lib/playback'
 import { shortcutFor, isRepeatableKey } from './lib/shortcuts'
-import type { ViewSettings } from './lib/settings'
+import type { AppMode, ViewSettings } from './lib/settings'
+import { Browser } from './components/Browser'
+import { restoreTabs, saveTabs } from './lib/browseTabs'
 import type { NavState, PlayerHandle, PlayStatus } from './players/types'
 import type { WebMode } from './players/webTypes'
 import type { Failure } from './lib/webErrors'
@@ -60,7 +62,7 @@ import {
   type TreeDivider
 } from './lib/layoutTree'
 import { NOTICE_MS, type SkipAction } from './lib/sponsorBlock'
-import { canonicalYouTubeUrl, classifyLink, youtubePageUrl } from './lib/links'
+import { canonicalYouTubeUrl, cellUrl, classifyLink, youtubePageUrl } from './lib/links'
 import { skipTarget, resumePosition } from './lib/progress'
 import {
   addChannel,
@@ -232,12 +234,30 @@ export default function App({ initial }: { initial: ViewSettings }) {
   const [queued, setQueued] = useState<ReadonlySet<number>>(() => new Set(slots.flatMap((s) => (s ? [s.id] : []))))
   const queueRef = useRef<LoadQueue | null>(null)
   const loadQueue = (queueRef.current ??= new LoadQueue(setQueued))
+  // ---- 網頁模式（R177–R180） ----
+  const [mode, setMode] = useState<AppMode>(initial.mode)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const [browseTabs, setBrowseTabs] = useState(() => restoreTabs(initial.browseTabs))
+  const [shieldOff, setShieldOffSites] = useState(initial.shieldOff)
+  /** 第一次切到網頁才建立網頁，之後一直保留 */
+  const [browserOpened, setBrowserOpened] = useState(initial.mode === 'web')
+  useEffect(() => window.multiview.setAppMode(mode), [mode])
+  const onShield = async (site: string) => {
+    const next = shieldOff.includes(site) ? shieldOff.filter((s) => s !== site) : [...shieldOff, site]
+    setShieldOffSites(next)
+    await window.multiview.setShieldOff(next)
+  }
+  // 上次是網頁模式時，等第一次切到格子才載入（R177 AC-1d）
+  const cellsStarted = useRef(false)
   useEffect(() => {
+    if (cellsStarted.current || mode === 'web') return
+    cellsStarted.current = true
     const ids = (visible: boolean) =>
-      slots.flatMap((s, i) => (s && isVisible(i, shapeOf(initial.layout)) === visible ? [s.id] : []))
-    loadQueue.add([...ids(true), ...ids(false)])
+      slots.flatMap((s, i) => (s && isVisible(i, shape) === visible ? [s.id] : []))
+    loadQueue.add([...ids(true), ...ids(false)].filter((id) => queued.has(id)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [mode])
   const [navStates, setNavStates] = useState<Record<number, NavState>>({})
   const onNavState = useCallback((id: number, s: NavState) => setNavStates((prev) => ({ ...prev, [id]: s })), [])
   const players = useRef(new Map<number, PlayerHandle>())
@@ -319,6 +339,9 @@ export default function App({ initial }: { initial: ViewSettings }) {
     audioIndicator,
     sponsorBlock,
     loginBrowser,
+    mode,
+    browseTabs: saveTabs(browseTabs),
+    shieldOff,
     slots: slots.map((s) =>
       s
         ? {
@@ -354,7 +377,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
   // 任何設定變更都送給主程序，由主程序合併後寫入檔案（R10 AC3）
   useEffect(() => {
     window.multiview.saveView(viewOf(positions))
-  }, [layout, ratiosMap, slots, masterBrightness, autoYoutubeWeb, youtubeMethods, webMethod, positions, listTab, sponsorBlock, loginBrowser, customLayouts, companionOnLaunch, cellClick, audioIndicator])
+  }, [layout, ratiosMap, slots, masterBrightness, autoYoutubeWeb, youtubeMethods, webMethod, positions, listTab, sponsorBlock, loginBrowser, customLayouts, companionOnLaunch, cellClick, audioIndicator, mode, browseTabs, shieldOff])
 
 
   const registerPlayer = useCallback((id: number, handle: PlayerHandle | null) => {
@@ -419,7 +442,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
   }, [])
 
   /** 這一格放入新的網址時的來源（更換網址的規則，R2 AC8）；背景的來源頁面關閉（R63） */
-  const sourceFor = (index: number, text: string): Source | null => {
+  const sourceFor = (index: number, text: string, resume: number | null = null): Source | null => {
     const parsed = parseSource(text)
     if (!parsed) return null
     const existing = slots[index]
@@ -444,12 +467,12 @@ export default function App({ initial }: { initial: ViewSettings }) {
         brightness: existing ? existing.brightness : BRIGHTNESS_DEFAULT,
         // 新的網址先用一般的判斷（R48 AC6）
         youtubeWeb: false,
-        // 新的影片從頭開始（R55 AC7）
-        resume: null
+        // 新的影片從頭開始（R55 AC7）；從網頁模式開啟時接續網頁上的時間（R179）
+        resume
     }
   }
-  const onSubmitUrl = (index: number, text: string): string | null => {
-    const next = sourceFor(index, text)
+  const onSubmitUrl = (index: number, text: string, resume: number | null = null): string | null => {
+    const next = sourceFor(index, text, resume)
     if (!next) return '不支援的網址'
     setSlots(setSlot(slots, index, next))
     return null
@@ -604,19 +627,19 @@ export default function App({ initial }: { initial: ViewSettings }) {
     showToast(`已匯入 ${r.added} 個頻道（略過 ${r.skipped} 個已訂閱）`)
   }
   /** 放進格子：空格就放入，有影片就更換網址（保留靜音和音量） */
-  const putItem = (index: number, item: ListItem) => {
-    const err = onSubmitUrl(index, item.url)
+  const putItem = (index: number, item: ListItem, resume: number | null = null) => {
+    const err = onSubmitUrl(index, item.url, resume)
     if (err) showToast(LIST_ERROR.unsupported)
   }
   // 點一下：放進第一個顯示中的空格（R21）
   // 點一下：放進第一個顯示中的空格（R21）；沒有空格時，單格顯示直接取代那一格，其他情況選擇要取代的格子（R64）
-  const [picking, setPicking] = useState<{ item: ListItem; cells: PickerCell[] } | null>(null)
+  const [picking, setPicking] = useState<{ item: ListItem; cells: PickerCell[]; resume: number | null } | null>(null)
   /** 回傳是否跳出選擇要取代的格子 */
-  const onPickItem = (item: ListItem): boolean => {
+  const onPickItem = (item: ListItem, resume: number | null = null): boolean => {
     const visible = slots.map((_, i) => i).filter((i) => isVisible(i, shape, soloIndex))
     const empty = visible.find((i) => slots[i] === null)
-    if (empty !== undefined) putItem(empty, item)
-    else if (visible.length === 1) putItem(visible[0], item)
+    if (empty !== undefined) putItem(empty, item, resume)
+    else if (visible.length === 1) putItem(visible[0], item, resume)
     else {
       const cells: PickerCell[] = []
       for (const el of document.querySelectorAll<HTMLElement>('.cell[data-index]')) {
@@ -625,7 +648,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         if (!s || !visible.includes(index)) continue
         cells.push({ index, rect: el.getBoundingClientRect(), name: players.current.get(s.id)?.getTitle() ?? defaultName(s.url) })
       }
-      setPicking({ item, cells })
+      setPicking({ item, cells, resume })
       return true
     }
     return false
@@ -702,6 +725,8 @@ export default function App({ initial }: { initial: ViewSettings }) {
   }, [])
   const onCompanionActionRef = useRef<(a: CompanionAction) => void>(() => undefined)
   onCompanionActionRef.current = (a: CompanionAction) => {
+    // 網頁模式中先切到格子，才看得到放進去的影片（R179 AC-7e）
+    if (a.type !== 'seek') showCells()
     if (a.type === 'place') {
       // 放入格子的規則和清單面板「點一下」相同；需要選擇格子時主視窗切到最前面（R82）
       if (onPickItem({ url: a.url, name: '', time: 0 })) window.multiview.focusWindow()
@@ -738,6 +763,39 @@ export default function App({ initial }: { initial: ViewSettings }) {
   const exitSoloRef = useRef(exitSolo)
   exitSoloRef.current = exitSolo
 
+  // ---- 切換格子與網頁（R177） ----
+  /** 切到網頁時正在播放的格子，切回來時恢復 */
+  const playingCells = useRef<number[]>([])
+  const showWeb = () => {
+    if (mode === 'web') return
+    playingCells.current = slots.flatMap((s, i) =>
+      s && ((isVisible(i, shape, soloIndex) && statuses[s.id] === 'playing') || solo?.resume.includes(s.id)) ? [s.id] : []
+    )
+    // 離開單格全螢幕，但不恢復其他格子的播放（切回格子時才恢復）
+    if (solo && !solo.wasFullscreen) window.multiview.exitFullscreen()
+    setSolo(null)
+    setDirect(null)
+    setListOpen(false)
+    setPicking(null)
+    setEditing(false)
+    setBrowserOpened(true)
+    setMode('web')
+  }
+  const showCells = () => {
+    if (modeRef.current === 'cells') return
+    modeRef.current = 'cells'
+    setMode('cells')
+    const ids = new Set(slots.map((s) => s?.id))
+    playingCells.current.forEach((id) => ids.has(id) && players.current.get(id)?.play())
+    playingCells.current = []
+  }
+  /** 網頁模式的「用格子開啟」（R179） */
+  const openInCell = (url: string, position: number | null) => {
+    const target = cellUrl(url)
+    if (!target) return showToast(LIST_ERROR.unsupported)
+    showCells()
+    onPickItem({ url: target, name: '', time: 0 }, position)
+  }
 
   // 錯誤畫面的「重新載入」：換新的 id 重新載入時，觀看進度跟著帶過去（R55）
   const retrySource = (s: Source, autoplay: boolean): Source => ({
@@ -776,7 +834,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
     if (!s) return
     const next = {
       ...s,
-      autoplay: intents.current.get(id, s.autoplay, Date.now()) && isVisible(index, shape, soloIndex),
+      autoplay: intents.current.get(id, s.autoplay, Date.now()) && mode === 'cells' && isVisible(index, shape, soloIndex),
       resume: at !== undefined ? at : id in positions ? positions[id] : s.resume,
       reloads: (s.reloads ?? 0) + 1
     }
@@ -1043,6 +1101,8 @@ export default function App({ initial }: { initial: ViewSettings }) {
   const runShortcut = (key: string): boolean => {
     const action = shortcutFor(key)
     if (!action) return false
+    // 網頁模式只留全螢幕，其他是格子的快捷鍵（R178 AC-3d）
+    if (mode === 'web' && action.type !== 'toggleFullscreen' && action.type !== 'exitFullscreen') return false
     switch (action.type) {
       case 'toggleAll':
         if (toggleAllAction(slots, shape, statuses, soloIndex) === 'pause') pauseAll()
@@ -1189,6 +1249,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
   return (
     <div className="app">
       <Grid
+        hidden={mode === 'web'}
         webMethod={webMethod}
         forcedWeb={forcedWeb}
         onUseWebPage={(index) => {
@@ -1268,7 +1329,23 @@ export default function App({ initial }: { initial: ViewSettings }) {
         toolbarShown={toolbarVisible || toast !== null || listOpen || toolbarPopup || settingsOpen}
         poke={poke}
       />
-      <Toolbar
+      {browserOpened && (
+        <Browser
+          shown={mode === 'web'}
+          win={win}
+          state={browseTabs}
+          onState={setBrowseTabs}
+          onCells={showCells}
+          onOpenInCell={openInCell}
+          shieldOff={shieldOff}
+          onShield={onShield}
+          toast={toast}
+          onToast={showToast}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
+      {mode === 'cells' && <Toolbar
+        onWebMode={showWeb}
         visible={toolbarVisible || toast !== null || listOpen || toolbarPopup || settingsOpen || editing}
         win={win}
         solo={solo !== null}
@@ -1294,7 +1371,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         onPopupChange={setToolbarPopup}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenCompanion={() => window.multiview.openCompanion(null)}
-      />
+      />}
       {settingsOpen && (
         <SettingsDialog
           onClose={closeSettings}
@@ -1336,7 +1413,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
         <CellPicker
           cells={picking.cells}
           onChoose={(index) => {
-            putItem(index, picking.item)
+            putItem(index, picking.item, picking.resume)
             setPicking(null)
           }}
           onCancel={cancelPicking}
@@ -1358,7 +1435,7 @@ export default function App({ initial }: { initial: ViewSettings }) {
           onImportChannels={() => void onImportChannels()}
           isFavorite={(url) => isFavorite(lists, url)}
           onToggleFavoriteUrl={onToggleFavoriteUrl}
-          onPick={onPickItem}
+          onPick={(item) => onPickItem(item)}
           onDragOver={setListOver}
           onDrop={onDropItem}
           cellAt={cellAt}
